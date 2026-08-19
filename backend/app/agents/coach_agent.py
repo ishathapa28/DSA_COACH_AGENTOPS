@@ -1,91 +1,53 @@
-from app.rag.service import ask_dsa_coach
+from app.rag.generator import generate_answer
 
 
 def run_coach_agent(
     query: str,
     mode: str = "explain",
+    language: str = "java",
     code: str = "",
     problem: dict | None = None,
     conversation: list | None = None,
+    retrieved_documents: list | None = None,
 ):
     """
     Main DSA Coach Agent.
 
-    This agent receives the user's request,
-    determines the coaching instruction,
-    and uses the existing RAG pipeline.
+    Uses the documents retrieved by the LangGraph
+    RAG retrieval node to generate the final response.
     """
 
-    if mode == "hint":
+    instruction = """
+You are the DSA Coach Agent.
 
-        instruction = """
-Give the user a hint only.
-
-Do NOT provide the complete solution.
-Do NOT give the full code.
-
-Guide the user toward discovering the solution themselves.
-"""
-
-    elif mode == "analyze":
-
-        instruction = """
-Analyze the user's approach or code.
-
-Focus on:
-- correctness
-- logical mistakes
-- edge cases
-- time complexity
-- space complexity
-
-Do not unnecessarily rewrite the entire solution.
-"""
-
-    elif mode == "review":
-
-        instruction = """
-Act like a technical interviewer reviewing the user's solution.
-
-Evaluate:
-- correctness
-- code quality
-- time complexity
-- space complexity
-- edge cases
-- possible improvements
-
-Be constructive and interview-oriented.
-"""
-
-    elif mode == "explain":
-
-        instruction = """
-Explain the DSA concept clearly.
+Explain the DSA concept clearly and accurately.
 
 Use:
 - simple language
 - intuition
 - step-by-step reasoning
-- examples where useful
-- time and space complexity
+- small examples where useful
+- time complexity
+- space complexity
+
+Do not unnecessarily provide complete code unless
+the user specifically asks for it.
+
+Use the retrieved DSA knowledge as the primary source.
 """
-
-    else:
-
-        instruction = """
-Answer the user's DSA question accurately and clearly.
-"""
-
 
     enhanced_query = f"""
-You are the {mode} agent inside a multi-agent DSA Coach.
+You are the DSA Coach Agent inside a multi-agent DSA Coach.
 
 Your instruction:
+
 {instruction}
 
 User question:
 {query}
+
+Programming language:
+{language}
 
 Problem context:
 {problem if problem else "No problem context provided."}
@@ -100,8 +62,10 @@ Use the retrieved DSA knowledge as the primary source
 for your answer.
 """
 
+    documents = retrieved_documents or []
 
-    return ask_dsa_coach(
+    return generate_answer(
         query=enhanced_query,
-        top_k=5,
+        documents=documents,
+        language=language,
     )
