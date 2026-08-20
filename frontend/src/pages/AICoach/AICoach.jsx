@@ -210,24 +210,66 @@ function renderMessageContent(content) {
 
 export default function AICoach() {
   const location = useLocation()
-  const messagesEndRef = useRef(null)
-  const fileInputRef = useRef(null)
 
-  const threadIdRef = useRef(crypto.randomUUID())
+const initialMode = location.state?.mode || 'explain'
+const messagesEndRef = useRef(null)
+const fileInputRef = useRef(null)
 
-  const problemContext = location.state?.problem || null
-  const initialCode = location.state?.code || ''
-  const initialLanguage = location.state?.language || 'java'
+const threadIdRef = useRef(crypto.randomUUID())
 
-  const [selectedMode, setSelectedMode] = useState('explain')
-  const [language, setLanguage] = useState(initialLanguage)
-  const [code, setCode] = useState(initialCode)
-  const [input, setInput] = useState('')
-  const [attachedFile, setAttachedFile] = useState(null)
-  const [messages, setMessages] = useState([])
-  const [isThinking, setIsThinking] = useState(false)
-  const [error, setError] = useState('')
-  const [showContext, setShowContext] = useState(false)
+const problemContext = location.state?.problem || null
+const initialCode = location.state?.code || ''
+const initialLanguage = location.state?.language || 'java'
+
+const [selectedMode, setSelectedMode] = useState(initialMode)
+const [language, setLanguage] = useState(initialLanguage)
+const [code, setCode] = useState(initialCode)
+const [input, setInput] = useState('')
+const [attachedFile, setAttachedFile] = useState(null)
+const [messages, setMessages] = useState([])
+const [isThinking, setIsThinking] = useState(false)
+const [error, setError] = useState('')
+const [showContext, setShowContext] = useState(false)
+// ==========================================================
+// CURRENT MODE
+// ==========================================================
+
+const currentMode = useMemo(() => {
+  return (
+    coachingModes.find((mode) => mode.id === selectedMode) ||
+    coachingModes[0]
+  )
+}, [selectedMode])
+
+  // ==========================================================
+  // STATE
+  // ==========================================================
+
+  const [language, setLanguage] =
+    useState(initialLanguage)
+
+  const [code, setCode] =
+    useState(initialCode)
+
+  const [input, setInput] =
+    useState('')
+
+  const [messages, setMessages] =
+    useState([])
+
+  const [isThinking, setIsThinking] =
+    useState(false)
+
+  const [error, setError] =
+    useState('')
+
+  const [showContext, setShowContext] =
+    useState(false)
+
+
+  // ==========================================================
+  // CURRENT MODE
+  // ==========================================================
 
   const currentMode = useMemo(() => {
     return (
@@ -253,22 +295,24 @@ export default function AICoach() {
   }
 
   useEffect(() => {
-    threadIdRef.current = crypto.randomUUID()
+  threadIdRef.current = crypto.randomUUID()
 
-    setMessages([
-      {
-        id: `welcome-${Date.now()}`,
-        role: 'assistant',
-        content: createWelcomeMessage()
-      }
-    ])
+  setSelectedMode(location.state?.mode || 'explain')
 
-    setError('')
-    setInput('')
-    setAttachedFile(null)
-    setIsThinking(false)
-    setShowContext(false)
-  }, [problemContext?.id])
+  setMessages([
+    {
+      id: `welcome-${Date.now()}`,
+      role: 'assistant',
+      content: createWelcomeMessage()
+    }
+  ])
+
+  setError('')
+  setInput('')
+  setAttachedFile(null)
+  setIsThinking(false)
+  setShowContext(false)
+}, [problemContext?.id, location.state?.mode])
 
   useEffect(() => {
     if (location.state?.code !== undefined) {
