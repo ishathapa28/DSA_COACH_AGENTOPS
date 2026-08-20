@@ -5,31 +5,77 @@ from app.schemas.submission import (
     RunCodeResponse,
 )
 
+from app.services.java_runner import run_java_code
+from app.services.python_runner import run_python_code
+from app.services.javascript_runner import run_javascript_code
+
+
 router = APIRouter(
     prefix="/api/submissions",
     tags=["Submissions"],
 )
 
 
-@router.post("/run", response_model=RunCodeResponse)
-async def run_code(request: RunCodeRequest):
+@router.post(
+    "/run",
+    response_model=RunCodeResponse,
+)
+async def run_code(
+    request: RunCodeRequest,
+):
 
-    if request.language != "java":
+    if not request.test_cases:
+
         raise HTTPException(
             status_code=400,
-            detail="Only Java is currently supported.",
+            detail="No test cases were provided.",
         )
 
-    print("Received submission")
-    print("Problem:", request.problem_id)
-    print("Language:", request.language)
-    print("Code length:", len(request.code))
+    test_cases = [
+        test_case.model_dump()
+        for test_case in request.test_cases
+    ]
 
-    # Actual secure execution will be added next.
+    # --------------------------------------------------------
+    # JAVA
+    # --------------------------------------------------------
+
+    if request.language == "java":
+
+        result = run_java_code(
+            code=request.code,
+            test_cases=test_cases,
+        )
+
+    # --------------------------------------------------------
+    # PYTHON
+    # --------------------------------------------------------
+
+    elif request.language == "python":
+
+        result = run_python_code(
+            code=request.code,
+            test_cases=test_cases,
+        )
+
+    # --------------------------------------------------------
+    # JAVASCRIPT
+    # --------------------------------------------------------
+
+    elif request.language == "javascript":
+
+        result = run_javascript_code(
+            code=request.code,
+            test_cases=test_cases,
+        )
+
+    else:
+
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported programming language.",
+        )
 
     return RunCodeResponse(
-        success=True,
-        status="passed",
-        message="Submission received successfully.",
-        results=[],
+        **result
     )

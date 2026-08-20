@@ -300,6 +300,7 @@ function AICoach() {
 
   const location = useLocation()
 
+  const initialMode = location.state?.mode || 'explain'
   const messagesEndRef = useRef(null)
 
 
@@ -329,8 +330,7 @@ function AICoach() {
   // STATE
   // ==========================================================
 
-  const [selectedMode, setSelectedMode] =
-    useState('explain')
+  const [selectedMode, setSelectedMode] = useState(initialMode)
 
   const [language, setLanguage] =
     useState(initialLanguage)
@@ -413,6 +413,9 @@ function AICoach() {
     threadIdRef.current =
       crypto.randomUUID()
 
+    setSelectedMode(
+      location.state?.mode || 'explain'
+    )
 
     setMessages([
       {
@@ -428,7 +431,7 @@ function AICoach() {
     setIsThinking(false)
     setShowContext(false)
 
-  }, [problemContext?.id])
+  }, [problemContext?.id, location.state?.mode])
 
 
   // ==========================================================

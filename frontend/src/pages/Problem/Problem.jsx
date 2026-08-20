@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 
 import { problems } from '../../data/problem'
-
+import { runCode } from '../../services/submissionService'
 
 function Problem() {
   const { id } = useParams()
@@ -191,9 +191,8 @@ function Problem() {
   // Run code
   // --------------------------------------------------
 
-  const handleRun = () => {
+  const handleRun = async () => {
 
-    // Prevent duplicate execution
     if (
       runStatus === 'running' ||
       submitStatus === 'submitting'
@@ -202,7 +201,6 @@ function Problem() {
     }
 
 
-    // Basic empty-code validation
     if (!code.trim()) {
 
       setExecutionResult({
@@ -214,26 +212,36 @@ function Problem() {
       })
 
       setRunStatus('failed')
-
       setSubmitStatus('idle')
-
       setActiveTab('output')
 
       return
     }
 
 
-    // Running state
+    if (!problem?.testCases?.length) {
+
+      setExecutionResult({
+        type: 'run',
+        status: 'failed',
+        message: 'No test cases are available for this problem.',
+        runtime: '-',
+        memory: '-'
+      })
+
+      setRunStatus('failed')
+      setSubmitStatus('idle')
+      setActiveTab('output')
+
+      return
+    }
+
+
     setRunStatus('running')
-
     setSubmitStatus('idle')
-
-
-    // Open output automatically
     setActiveTab('output')
 
 
-    // Show running result
     setExecutionResult({
       type: 'run',
       status: 'running',
@@ -243,33 +251,62 @@ function Problem() {
     })
 
 
-    // Clear previous timer
-    if (executionTimerRef.current) {
-      clearTimeout(executionTimerRef.current)
-    }
+    try {
 
+      const result = await runCode({
+        problemId: String(problem.id),
+        language,
+        code,
+        testCases: problem.testCases
+      })
 
-    // --------------------------------------------------
-    // Temporary simulation
-    //
-    // Later this will become:
-    //
-    // API → backend → compiler → test cases
-    // --------------------------------------------------
-
-    executionTimerRef.current = setTimeout(() => {
-
-      setRunStatus('passed')
 
       setExecutionResult({
         type: 'run',
-        status: 'passed',
-        message: 'Test case 1 passed successfully.',
-        runtime: '2 ms',
-        memory: '42 MB'
+        status:
+          result.status === 'passed'
+            ? 'passed'
+            : 'failed',
+
+        message:
+          result.message || 'Execution completed.',
+
+        runtime: '-',
+        memory: '-',
+
+        results: result.results || []
       })
 
-    }, 800)
+
+      setRunStatus(
+        result.status === 'passed'
+          ? 'passed'
+          : 'failed'
+      )
+
+    } catch (error) {
+
+      console.error(
+        'Code execution error:',
+        error
+      )
+
+
+      setExecutionResult({
+        type: 'run',
+        status: 'failed',
+        message:
+          error?.message ||
+          'Unable to execute the code.',
+        runtime: '-',
+        memory: '-',
+        results: []
+      })
+
+      setRunStatus('failed')
+      setActiveTab('testcases')
+    }
+
   }
 
 
@@ -277,9 +314,8 @@ function Problem() {
   // Submit
   // --------------------------------------------------
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
 
-    // Prevent duplicate execution
     if (
       runStatus === 'running' ||
       submitStatus === 'submitting'
@@ -288,7 +324,6 @@ function Problem() {
     }
 
 
-    // Basic empty-code validation
     if (!code.trim()) {
 
       setExecutionResult({
@@ -300,26 +335,36 @@ function Problem() {
       })
 
       setSubmitStatus('failed')
-
       setRunStatus('idle')
-
       setActiveTab('output')
 
       return
     }
 
 
-    // Submitting state
+    if (!problem?.testCases?.length) {
+
+      setExecutionResult({
+        type: 'submit',
+        status: 'failed',
+        message: 'No test cases are available for this problem.',
+        runtime: '-',
+        memory: '-'
+      })
+
+      setSubmitStatus('failed')
+      setRunStatus('idle')
+      setActiveTab('output')
+
+      return
+    }
+
+
     setSubmitStatus('submitting')
-
     setRunStatus('idle')
-
-
-    // Open output
     setActiveTab('output')
 
 
-    // Show submitting state
     setExecutionResult({
       type: 'submit',
       status: 'running',
@@ -329,31 +374,64 @@ function Problem() {
     })
 
 
-    // Clear previous timer
-    if (executionTimerRef.current) {
-      clearTimeout(executionTimerRef.current)
-    }
+    try {
 
+      const result = await runCode({
+        problemId: String(problem.id),
+        language,
+        code,
+        testCases: problem.testCases
+      })
 
-    // --------------------------------------------------
-    // Temporary simulation
-    //
-    // Later this will connect to backend execution.
-    // --------------------------------------------------
-
-    executionTimerRef.current = setTimeout(() => {
-
-      setSubmitStatus('passed')
 
       setExecutionResult({
         type: 'submit',
-        status: 'passed',
-        message: 'All test cases passed successfully.',
-        runtime: '2 ms',
-        memory: '42 MB'
+        status:
+          result.status === 'passed'
+            ? 'passed'
+            : 'failed',
+
+        message:
+          result.message || 'Submission completed.',
+
+        runtime: '-',
+        memory: '-',
+
+        results: result.results || []
       })
 
-    }, 1000)
+
+      setSubmitStatus(
+        result.status === 'passed'
+          ? 'passed'
+          : 'failed'
+      )
+
+    setActiveTab('testcases') 
+
+    } catch (error) {
+
+      console.error(
+        'Submission error:',
+        error
+      )
+
+
+      setExecutionResult({
+        type: 'submit',
+        status: 'failed',
+        message:
+          error?.message ||
+          'Unable to submit the code.',
+        runtime: '-',
+        memory: '-',
+        results: []
+      })
+
+      setSubmitStatus('failed')
+      setActiveTab('testcases')
+    }
+
   }
 
 
@@ -801,11 +879,18 @@ function Problem() {
 
             <div className="flex flex-wrap gap-2 mt-3">
 
+              {/* HINT */}
               <button
                 type="button"
                 onClick={() => {
-                  setShowHint(true)
-                  setHintIndex(0)
+                  navigate('/ai-coach', {
+                    state: {
+                      problem,
+                      code,
+                      language,
+                      mode: 'hint'
+                    }
+                  })
                 }}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-blue-200 hover:text-blue-600 transition"
               >
@@ -813,16 +898,38 @@ function Problem() {
               </button>
 
 
+              {/* EXPLAIN */}
               <button
                 type="button"
+                onClick={() => {
+                  navigate('/ai-coach', {
+                    state: {
+                      problem,
+                      code,
+                      language,
+                      mode: 'explain'
+                    }
+                  })
+                }}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-blue-200 hover:text-blue-600 transition"
               >
                 Explain approach
               </button>
 
 
+              {/* ANALYZE */}
               <button
                 type="button"
+                onClick={() => {
+                  navigate('/ai-coach', {
+                    state: {
+                      problem,
+                      code,
+                      language,
+                      mode: 'analyze'
+                    }
+                  })
+                }}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-blue-200 hover:text-blue-600 transition"
               >
                 Analyze mistake
@@ -1119,49 +1226,108 @@ function Problem() {
 
                 {problem.testCases?.length > 0 ? (
 
-                  problem.testCases.map((testCase, index) => (
+                  problem.testCases.map((testCase, index) => {
 
-                    <div
-                      key={index}
-                      className="rounded-lg border border-slate-800 bg-slate-900/70 p-3"
-                    >
+                    const result =
+                      executionResult?.results?.[index]
 
-                      <div className="flex items-center justify-between">
+                    const hasResult =
+                      Boolean(result)
 
-                        <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-                          Test Case {index + 1}
-                        </span>
+                    return (
 
-                        {executionResult?.status === 'passed' && (
-                          <CheckCircle2
-                            size={13}
-                            className="text-emerald-400"
-                          />
-                        )}
+                      <div
+                        key={index}
+                        className="rounded-lg border border-slate-800 bg-slate-900/70 p-3"
+                      >
+
+                        <div className="flex items-center justify-between">
+
+                          <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+                            Test Case {index + 1}
+                          </span>
+
+
+                          {hasResult && result.passed && (
+
+                            <CheckCircle2
+                              size={13}
+                              className="text-emerald-400"
+                            />
+
+                          )}
+
+
+                          {hasResult && !result.passed && (
+
+                            <XCircle
+                              size={13}
+                              className="text-red-400"
+                            />
+
+                          )}
+
+                        </div>
+
+
+                        <p className="mt-2 text-xs font-mono text-slate-300 break-words">
+                          {testCase.input}
+                        </p>
+
+
+                        <div className="mt-2 flex flex-col gap-1">
+
+                          <div className="flex items-center gap-2">
+
+                            <span className="text-[10px] text-slate-500">
+                              Expected:
+                            </span>
+
+                            <span className="text-xs font-mono text-slate-300">
+                              {testCase.expected}
+                            </span>
+
+                          </div>
+
+
+                          {hasResult && (
+
+                            <div className="flex items-center gap-2">
+
+                              <span className="text-[10px] text-slate-500">
+                                Actual:
+                              </span>
+
+                              <span
+                                className={`text-xs font-mono ${
+                                  result.passed
+                                    ? 'text-emerald-400'
+                                    : 'text-red-400'
+                                }`}
+                              >
+                                {result.actual ?? '-'}
+                              </span>
+
+                            </div>
+
+                          )}
+
+
+                          {hasResult && result.error && (
+
+                            <p className="mt-1 text-[10px] text-red-400 leading-4">
+                              {result.error}
+                            </p>
+
+                          )}
+
+                        </div>
 
                       </div>
 
+                    )
 
-                      <p className="mt-2 text-xs font-mono text-slate-300 break-words">
-                        {testCase.input || 'No input available.'}
-                      </p>
-
-
-                      <div className="mt-2 flex items-center gap-2">
-
-                        <span className="text-[10px] text-slate-500">
-                          Expected:
-                        </span>
-
-                        <span className="text-xs font-mono text-slate-300">
-                          {testCase.expected || '-'}
-                        </span>
-
-                      </div>
-
-                    </div>
-
-                  ))
+                  })
 
                 ) : (
 
