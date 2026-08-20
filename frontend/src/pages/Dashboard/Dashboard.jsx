@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react'
 import {
   ArrowRight,
   Flame,
@@ -7,6 +8,8 @@ import {
   Code2
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { onAuthStateChanged } from 'firebase/auth'
+import { auth } from '../../services/firebase'
 
 const stats = [
   {
@@ -36,17 +39,52 @@ const stats = [
 ]
 
 function Dashboard() {
+  const [userName, setUserName] = useState('Learner')
+  const [greeting, setGreeting] = useState('Welcome')
+
+  useEffect(() => {
+    // 1. Calculate dynamic greeting based on system time
+    const currentHour = new Date().getHours()
+    if (currentHour < 12) {
+      setGreeting('Good morning')
+    } else if (currentHour < 17) {
+      setGreeting('Good afternoon')
+    } else {
+      setGreeting('Good evening')
+    }
+
+    // 2. Fetch logged-in user from Firebase Auth
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        if (user.displayName) {
+          // If display name is set (e.g., "John Doe" -> "John")
+          const firstName = user.displayName.split(' ')[0]
+          setUserName(firstName)
+        } else if (user.email) {
+          // Fallback: extract username before @ (e.g., "sneha@gmail.com" -> "Sneha")
+          const emailPrefix = user.email.split('@')[0]
+          const capitalized = emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1)
+          setUserName(capitalized)
+        }
+      } else {
+        setUserName('Learner')
+      }
+    })
+
+    return () => unsubscribe()
+  }, [])
+
   return (
     <div className="max-w-7xl mx-auto space-y-8">
 
-      {/* Header */}
+      {/* Dynamic Header */}
       <section>
         <p className="text-sm font-medium text-blue-600">
           Your learning workspace
         </p>
 
         <h1 className="mt-1 text-3xl font-bold tracking-tight text-slate-900">
-          Good evening, Isha 👋
+          {greeting}, {userName} 👋
         </h1>
 
         <p className="mt-2 text-slate-500">
@@ -54,10 +92,8 @@ function Dashboard() {
         </p>
       </section>
 
-
       {/* Stats */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-
         {stats.map((stat) => {
           const Icon = stat.icon
 
@@ -66,9 +102,7 @@ function Dashboard() {
               key={stat.label}
               className="bg-white border border-slate-200 rounded-2xl p-5 hover:border-slate-300 transition-colors"
             >
-
               <div className="flex items-start justify-between">
-
                 <div>
                   <p className="text-sm text-slate-500">
                     {stat.label}
@@ -82,28 +116,22 @@ function Dashboard() {
                 <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
                   <Icon size={19} />
                 </div>
-
               </div>
 
               <p className="mt-3 text-xs text-slate-400">
                 {stat.description}
               </p>
-
             </div>
           )
         })}
-
       </section>
-
 
       {/* Main learning area */}
       <section className="grid grid-cols-1 xl:grid-cols-3 gap-6">
 
         {/* Continue learning */}
         <div className="xl:col-span-2 bg-white border border-slate-200 rounded-2xl p-6">
-
           <div className="flex items-start justify-between">
-
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Continue Learning
@@ -121,15 +149,11 @@ function Dashboard() {
             <div className="hidden sm:flex w-11 h-11 rounded-xl bg-slate-100 items-center justify-center text-slate-600">
               <Code2 size={20} />
             </div>
-
           </div>
-
 
           {/* Progress */}
           <div className="mt-6">
-
             <div className="flex items-center justify-between mb-2">
-
               <span className="text-sm font-medium text-slate-700">
                 Topic progress
               </span>
@@ -137,23 +161,17 @@ function Dashboard() {
               <span className="text-sm font-semibold text-slate-900">
                 72%
               </span>
-
             </div>
 
             <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-
               <div
                 className="h-full bg-blue-600 rounded-full"
                 style={{ width: '72%' }}
               />
-
             </div>
-
           </div>
 
-
           <div className="mt-6 flex items-center justify-between">
-
             <p className="text-sm text-slate-500">
               8 of 11 problems completed
             </p>
@@ -165,15 +183,11 @@ function Dashboard() {
               Continue Practice
               <ArrowRight size={16} />
             </Link>
-
           </div>
-
         </div>
-
 
         {/* AI Coach */}
         <div className="bg-slate-900 text-white rounded-2xl p-6">
-
           <div className="w-11 h-11 rounded-xl bg-white/10 flex items-center justify-center">
             <Brain size={21} />
           </div>
@@ -198,17 +212,13 @@ function Dashboard() {
             Open AI Coach
             <ArrowRight size={16} />
           </Link>
-
         </div>
 
       </section>
 
-
       {/* Today's challenge */}
       <section>
-
         <div className="flex items-center justify-between mb-4">
-
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
               Daily Practice
@@ -225,24 +235,17 @@ function Dashboard() {
           >
             View all
           </Link>
-
         </div>
 
-
         <div className="bg-white border border-slate-200 rounded-2xl p-6">
-
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-
             <div className="flex items-start gap-4">
-
               <div className="w-11 h-11 shrink-0 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
                 <Code2 size={20} />
               </div>
 
               <div>
-
                 <div className="flex flex-wrap items-center gap-2">
-
                   <h3 className="font-semibold text-slate-900">
                     Two Sum
                   </h3>
@@ -250,7 +253,6 @@ function Dashboard() {
                   <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-xs font-medium">
                     Easy
                   </span>
-
                 </div>
 
                 <p className="mt-1 text-sm text-slate-500">
@@ -260,11 +262,8 @@ function Dashboard() {
                 <p className="mt-3 text-sm text-slate-600">
                   Find two numbers in an array that add up to a target value.
                 </p>
-
               </div>
-
             </div>
-
 
             <Link
               to="/problem/two-sum"
@@ -273,11 +272,8 @@ function Dashboard() {
               Start Problem
               <ArrowRight size={16} />
             </Link>
-
           </div>
-
         </div>
-
       </section>
 
     </div>
