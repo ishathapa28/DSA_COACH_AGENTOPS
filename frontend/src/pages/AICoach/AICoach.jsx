@@ -1,36 +1,67 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-
 import {
   Bot,
   Brain,
   Check,
   ChevronDown,
   Code2,
+  FileCode2,
   Lightbulb,
   MessageCircle,
+  Paperclip,
   RefreshCcw,
+  Search,
   Send,
   Sparkles,
-  X,
-  Search,
-  FileCode2
+  X
 } from 'lucide-react'
-
 import ReactMarkdown from 'react-markdown'
 import remarkMath from 'remark-math'
 import rehypeKatex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
-
 import { useLocation } from 'react-router-dom'
 
 import { getCoachResponse } from '../../services/aiCoachService'
 
+// ============================================================
+// FILE ATTACHMENT CONFIGURATION
+// ============================================================
+
+const ALLOWED_EXTENSIONS = [
+  'txt',
+  'py',
+  'java',
+  'cpp',
+  'c',
+  'h',
+  'hpp',
+  'js',
+  'jsx',
+  'ts',
+  'tsx',
+  'html',
+  'css',
+  'sql',
+  'php',
+  'go',
+  'rs',
+  'kt',
+  'json',
+  'xml',
+  'md'
+]
+
+const ACCEPTED_FILE_TYPES = ALLOWED_EXTENSIONS.map(
+  (extension) => `.${extension}`
+).join(',')
+
+const MAX_FILE_SIZE = 1024 * 1024 // 1 MB
 
 // ============================================================
 // COACHING MODES
 // ============================================================
 
-const coachingModes = [
+const COACHING_MODES = [
   {
     id: 'hint',
     label: 'Give me a hint',
@@ -57,90 +88,109 @@ const coachingModes = [
   }
 ]
 
-
 // ============================================================
 // QUICK PROMPTS
 // ============================================================
 
-const quickPrompts = [
+const QUICK_PROMPTS = [
   'Give me a hint',
   'Explain the approach',
   'What should I think about first?',
   'What is the time complexity?'
 ]
 
+// ============================================================
+// HELPER FUNCTIONS
+// ============================================================
+
+function createThreadId() {
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    return crypto.randomUUID()
+  }
+
+  return `thread-${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2, 10)}`
+}
+
+function formatFileSize(bytes) {
+  if (bytes < 1024) {
+    return `${bytes} B`
+  }
+
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`
+  }
+
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function getFileExtension(fileName) {
+  if (!fileName || !fileName.includes('.')) {
+    return ''
+  }
+
+  return fileName.split('.').pop().toLowerCase()
+}
+
+function getResponseText(response) {
+  if (response === null || response === undefined) {
+    return 'I could not generate a response. Please try again.'
+  }
+
+  if (typeof response === 'string') {
+    return response
+  }
+
+  if (typeof response === 'object') {
+    return (
+      response.answer ||
+      response.response ||
+      response.content ||
+      response.message ||
+      'I could not generate a response. Please try again.'
+    )
+  }
+
+  return String(response)
+}
 
 // ============================================================
-// MESSAGE CONTENT
+// MARKDOWN MESSAGE RENDERER
 // ============================================================
-//
-// ReactMarkdown handles:
-// - **bold**
-// - *italic*
-// - `inline code`
-// - ```code blocks```
-// - headings
-// - lists
-// - links
-// - LaTeX math using remark-math + rehype-katex
-//
-// Example:
-// $$O(\log N)$$
-// will be rendered as mathematical notation instead of showing
-// the dollar signs.
-//
 
 function renderMessageContent(content) {
-
   if (content === null || content === undefined) {
     return null
   }
 
+  let normalizedContent = content
 
-  // ----------------------------------------------------------
-  // Make sure content is always a string
-  // ----------------------------------------------------------
-
-  if (typeof content !== 'string') {
-
-    if (typeof content === 'object') {
-
-      content =
-        content.answer ||
-        content.response ||
-        content.content ||
-        JSON.stringify(content, null, 2)
-
+  if (typeof normalizedContent !== 'string') {
+    if (typeof normalizedContent === 'object') {
+      normalizedContent =
+        normalizedContent.answer ||
+        normalizedContent.response ||
+        normalizedContent.content ||
+        JSON.stringify(normalizedContent, null, 2)
     } else {
-
-      content = String(content)
-
+      normalizedContent = String(normalizedContent)
     }
-
   }
-
 
   return (
     <ReactMarkdown
       remarkPlugins={[remarkMath]}
       rehypePlugins={[rehypeKatex]}
-
       components={{
-
-        // ----------------------------------------------------
-        // Paragraph
-        // ----------------------------------------------------
-
         p: ({ children }) => (
           <p className="mb-3 last:mb-0 text-slate-700">
             {children}
           </p>
         ),
-
-
-        // ----------------------------------------------------
-        // Headings
-        // ----------------------------------------------------
 
         h1: ({ children }) => (
           <h1 className="text-base font-bold text-slate-900 mb-3 mt-4 first:mt-0">
@@ -160,10 +210,11 @@ function renderMessageContent(content) {
           </h3>
         ),
 
-
-        // ----------------------------------------------------
-        // Strong / Bold
-        // ----------------------------------------------------
+        h4: ({ children }) => (
+          <h4 className="text-sm font-semibold text-slate-900 mb-2 mt-3 first:mt-0">
+            {children}
+          </h4>
+        ),
 
         strong: ({ children }) => (
           <strong className="font-semibold text-slate-900">
@@ -176,11 +227,6 @@ function renderMessageContent(content) {
             {children}
           </em>
         ),
-
-
-        // ----------------------------------------------------
-        // Lists
-        // ----------------------------------------------------
 
         ul: ({ children }) => (
           <ul className="list-disc pl-5 mb-3 space-y-1 text-slate-700">
@@ -200,19 +246,14 @@ function renderMessageContent(content) {
           </li>
         ),
 
-
-        // ----------------------------------------------------
-        // Inline Code
-        // ----------------------------------------------------
-
-        code: ({className, children, ...props }) => {
+        code: ({ className, children, ...props }) => {
+          const codeText = String(children)
 
           const isCodeBlock =
-          Boolean(className?.startsWith('language-')) ||
-          String(children).includes('\n')
+            Boolean(className?.startsWith('language-')) ||
+            codeText.includes('\n')
 
           if (!isCodeBlock) {
-
             return (
               <code
                 className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-900 font-mono text-[11px] font-medium"
@@ -221,9 +262,7 @@ function renderMessageContent(content) {
                 {children}
               </code>
             )
-
           }
-
 
           return (
             <code
@@ -233,13 +272,7 @@ function renderMessageContent(content) {
               {children}
             </code>
           )
-
         },
-
-
-        // ----------------------------------------------------
-        // Code Blocks
-        // ----------------------------------------------------
 
         pre: ({ children }) => (
           <pre className="my-3 overflow-x-auto rounded-xl bg-slate-950 p-4 text-[11px] leading-5 text-slate-200">
@@ -247,30 +280,15 @@ function renderMessageContent(content) {
           </pre>
         ),
 
-
-        // ----------------------------------------------------
-        // Blockquote
-        // ----------------------------------------------------
-
         blockquote: ({ children }) => (
           <blockquote className="border-l-2 border-blue-300 pl-3 my-3 text-slate-600 italic">
             {children}
           </blockquote>
         ),
 
-
-        // ----------------------------------------------------
-        // Horizontal Rule
-        // ----------------------------------------------------
-
         hr: () => (
           <hr className="my-4 border-slate-200" />
         ),
-
-
-        // ----------------------------------------------------
-        // Links
-        // ----------------------------------------------------
 
         a: ({ children, href }) => (
           <a
@@ -281,430 +299,489 @@ function renderMessageContent(content) {
           >
             {children}
           </a>
-        )
+        ),
 
+        table: ({ children }) => (
+          <div className="my-3 overflow-x-auto">
+            <table className="min-w-full border-collapse text-xs">
+              {children}
+            </table>
+          </div>
+        ),
+
+        th: ({ children }) => (
+          <th className="border border-slate-200 bg-slate-100 px-3 py-2 text-left font-semibold text-slate-700">
+            {children}
+          </th>
+        ),
+
+        td: ({ children }) => (
+          <td className="border border-slate-200 px-3 py-2 text-slate-700">
+            {children}
+          </td>
+        )
       }}
     >
-      {content}
+      {normalizedContent}
     </ReactMarkdown>
   )
-
 }
 
-
 // ============================================================
-// COMPONENT
+// MAIN COMPONENT
 // ============================================================
 
-function AICoach() {
-
+export default function AICoach() {
   const location = useLocation()
 
-  const initialMode = location.state?.mode || 'explain'
+  // ==========================================================
+  // LOCATION / INITIAL CONTEXT
+  // ==========================================================
+
+  const locationState = location.state || {}
+
+  const initialMode = locationState.mode || 'explain'
+  const initialCode = locationState.code || ''
+  const initialLanguage = locationState.language || 'java'
+  const problemContext = locationState.problem || null
+
+  // ==========================================================
+  // REFS
+  // ==========================================================
+
   const messagesEndRef = useRef(null)
-
-
-  // ==========================================================
-  // THREAD ID
-  // ==========================================================
-
-  const threadIdRef =
-    useRef(crypto.randomUUID())
-
-
-  // ==========================================================
-  // PROBLEM CONTEXT
-  // ==========================================================
-
-  const problemContext =
-    location.state?.problem || null
-
-  const initialCode =
-    location.state?.code || ''
-
-  const initialLanguage =
-    location.state?.language || 'java'
-
+  const fileInputRef = useRef(null)
+  const threadIdRef = useRef(createThreadId())
+  const messagesRef = useRef([])
 
   // ==========================================================
   // STATE
   // ==========================================================
 
   const [selectedMode, setSelectedMode] = useState(initialMode)
+  const [language, setLanguage] = useState(initialLanguage)
+  const [code, setCode] = useState(initialCode)
 
-  const [language, setLanguage] =
-    useState(initialLanguage)
+  const [input, setInput] = useState('')
+  const [attachedFile, setAttachedFile] = useState(null)
 
-  const [code, setCode] =
-    useState(initialCode)
+  const [messages, setMessages] = useState([])
 
-  const [input, setInput] =
-    useState('')
-
-  const [messages, setMessages] =
-    useState([])
-
-  const [isThinking, setIsThinking] =
-    useState(false)
-
-  const [error, setError] =
-    useState('')
-
-  const [showContext, setShowContext] =
-    useState(false)
-
+  const [isThinking, setIsThinking] = useState(false)
+  const [error, setError] = useState('')
+  const [showContext, setShowContext] = useState(false)
 
   // ==========================================================
   // CURRENT MODE
   // ==========================================================
 
   const currentMode = useMemo(() => {
-
     return (
-      coachingModes.find(
+      COACHING_MODES.find(
         (mode) => mode.id === selectedMode
-      ) || coachingModes[0]
+      ) || COACHING_MODES[0]
     )
-
   }, [selectedMode])
 
-
-  // ==========================================================
-  // PROBLEM CONTEXT STATUS
-  // ==========================================================
-
-  const hasProblemContext =
-    Boolean(problemContext)
-
+  const hasProblemContext = Boolean(problemContext)
 
   // ==========================================================
   // WELCOME MESSAGE
   // ==========================================================
 
   const createWelcomeMessage = () => {
-
     if (problemContext) {
-
       return (
         `I’m ready to help you with **${problemContext.title}**. ` +
         `What would you like to work on?`
       )
-
     }
 
     return (
       'I’m your DSA Coach. Ask me about a problem, ' +
       'your approach, complexity, or your code.'
     )
-
   }
 
+  // ==========================================================
+  // SET MESSAGES HELPER
+  // ==========================================================
+
+  const updateMessages = (updater) => {
+    setMessages((previousMessages) => {
+      const nextMessages =
+        typeof updater === 'function'
+          ? updater(previousMessages)
+          : updater
+
+      messagesRef.current = nextMessages
+
+      return nextMessages
+    })
+  }
 
   // ==========================================================
-  // INITIALIZE CHAT
+  // RESET CHAT WHEN PROBLEM / MODE CONTEXT CHANGES
   // ==========================================================
 
   useEffect(() => {
+    threadIdRef.current = createThreadId()
 
-    // --------------------------------------------------------
-    // New problem = new conversation thread
-    // --------------------------------------------------------
-
-    threadIdRef.current =
-      crypto.randomUUID()
-
-    setSelectedMode(
-      location.state?.mode || 'explain'
+    const nextMode = COACHING_MODES.some(
+      (mode) => mode.id === initialMode
     )
+      ? initialMode
+      : 'explain'
 
-    setMessages([
-      {
-        id: `welcome-${Date.now()}`,
-        role: 'assistant',
-        content: createWelcomeMessage()
-      }
-    ])
+    setSelectedMode(nextMode)
+    setLanguage(initialLanguage)
+    setCode(initialCode)
 
+    const welcomeMessage = {
+      id: `welcome-${Date.now()}`,
+      role: 'assistant',
+      content: createWelcomeMessage()
+    }
 
-    setError('')
+    messagesRef.current = [welcomeMessage]
+    setMessages([welcomeMessage])
+
     setInput('')
+    setAttachedFile(null)
+    setError('')
     setIsThinking(false)
     setShowContext(false)
 
-  }, [problemContext?.id, location.state?.mode])
-
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
+  }, [
+    problemContext?.id,
+    problemContext?.title,
+    initialMode,
+    initialCode,
+    initialLanguage
+  ])
 
   // ==========================================================
-  // UPDATE CONTEXT WHEN NAVIGATION STATE CHANGES
+  // SYNC LOCATION CODE / LANGUAGE
   // ==========================================================
 
   useEffect(() => {
-
-    if (location.state?.code !== undefined) {
-
-      setCode(
-        location.state.code || ''
-      )
-
+    if (locationState.code !== undefined) {
+      setCode(locationState.code || '')
     }
 
-
-    if (location.state?.language) {
-
-      setLanguage(
-        location.state.language
-      )
-
+    if (locationState.language) {
+      setLanguage(locationState.language)
     }
-
-  }, [location.state])
-
+  }, [locationState.code, locationState.language])
 
   // ==========================================================
-  // SCROLL CHAT
+  // AUTO SCROLL
   // ==========================================================
 
   useEffect(() => {
-
     messagesEndRef.current?.scrollIntoView({
       behavior: 'smooth'
     })
-
   }, [messages, isThinking])
 
+  // ==========================================================
+  // FILE VALIDATION
+  // ==========================================================
+
+  const validateFile = (file) => {
+    if (!file) {
+      return 'No file selected.'
+    }
+
+    if (file.size === 0) {
+      return 'The selected file is empty.'
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+      return 'File is too large. Maximum allowed size is 1 MB.'
+    }
+
+    const extension = getFileExtension(file.name)
+
+    if (!ALLOWED_EXTENSIONS.includes(extension)) {
+      return (
+        'Unsupported file format. Please upload source code ' +
+        'or plain text files.'
+      )
+    }
+
+    return ''
+  }
+
+  // ==========================================================
+  // FILE CHANGE
+  // ==========================================================
+
+  const handleFileChange = (event) => {
+    const file = event.target.files?.[0]
+
+    setError('')
+
+    if (!file) {
+      return
+    }
+
+    const validationError = validateFile(file)
+
+    if (validationError) {
+      setError(validationError)
+
+      if (fileInputRef.current) {
+        fileInputRef.current.value = ''
+      }
+
+      return
+    }
+
+    const reader = new FileReader()
+
+    reader.onload = (loadEvent) => {
+      const content = loadEvent.target?.result
+
+      if (typeof content !== 'string') {
+        setError('Unable to read the selected file.')
+        return
+      }
+
+      setAttachedFile({
+        file,
+        name: file.name,
+        size: file.size,
+        type: file.type || getFileExtension(file.name),
+        content
+      })
+    }
+
+    reader.onerror = () => {
+      setError('Failed to read file contents.')
+    }
+
+    reader.readAsText(file)
+  }
+
+  // ==========================================================
+  // REMOVE FILE
+  // ==========================================================
+
+  const handleRemoveFile = () => {
+    setAttachedFile(null)
+    setError('')
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
+  }
 
   // ==========================================================
   // SEND MESSAGE
   // ==========================================================
 
-  const handleSend = async (
-    messageOverride = null
-  ) => {
-
-    const message = (
-      messageOverride !== null
-        ? messageOverride
-        : input
-    ).trim()
-
-
-    if (!message || isThinking) {
+  const handleSend = async (messageOverride = null) => {
+    if (isThinking) {
       return
     }
 
+    const messageText = (
+      messageOverride !== null ? messageOverride : input
+    ).trim()
+
+    if (!messageText && !attachedFile) {
+      return
+    }
 
     setError('')
 
+    const currentAttachedFile = attachedFile
 
-    // --------------------------------------------------------
-    // USER MESSAGE
-    // --------------------------------------------------------
+    let finalMessageContent = messageText
+
+    if (currentAttachedFile) {
+      const attachmentBlock =
+        `\n\n[Attached File: ${currentAttachedFile.name} ` +
+        `(${formatFileSize(currentAttachedFile.size)})]\n` +
+        '```text\n' +
+        `${currentAttachedFile.content}\n` +
+        '```'
+
+      finalMessageContent =
+        `${finalMessageContent}${attachmentBlock}`.trim()
+    }
 
     const userMessage = {
       id: `user-${Date.now()}`,
       role: 'user',
-      content: message
+      content:
+        messageText ||
+        `Uploaded ${currentAttachedFile?.name || 'file'}`,
+      file: currentAttachedFile
+        ? {
+            name: currentAttachedFile.name,
+            size: currentAttachedFile.size
+          }
+        : null
     }
 
+    const conversationBeforeRequest =
+      messagesRef.current.map((message) => ({
+        role: message.role,
+        content: message.content
+      }))
 
-    setMessages((prev) => [
-      ...prev,
+    const conversation = [
+      ...conversationBeforeRequest,
+      {
+        role: 'user',
+        content: finalMessageContent
+      }
+    ]
+
+    updateMessages((previousMessages) => [
+      ...previousMessages,
       userMessage
     ])
 
-
     setInput('')
+    setAttachedFile(null)
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
+
     setIsThinking(true)
 
-
     try {
-
-      // ------------------------------------------------------
-      // CONVERSATION
-      // ------------------------------------------------------
-
-      const conversation = [
-        ...messages,
-        userMessage
-      ].map((item) => ({
-        role: item.role,
-        content: item.content
-      }))
-
-
-      // ------------------------------------------------------
-      // AI SERVICE
-      // ------------------------------------------------------
-
       const response = await getCoachResponse({
-
-        message,
-
-        mode:
-          selectedMode,
-
+        message: finalMessageContent,
+        mode: selectedMode,
         language,
-
-        code,
-
-        problem:
-          problemContext,
-
+        code: currentAttachedFile
+          ? currentAttachedFile.content
+          : code,
+        problem: problemContext,
         conversation,
-
-        thread_id:
-          threadIdRef.current
-
+        thread_id: threadIdRef.current
       })
 
-
-      // ------------------------------------------------------
-      // UPDATE THREAD ID
-      // ------------------------------------------------------
-
       if (response?.thread_id) {
-
-        threadIdRef.current =
-          response.thread_id
-
+        threadIdRef.current = response.thread_id
       }
-
-
-      // ------------------------------------------------------
-      // ASSISTANT MESSAGE
-      // ------------------------------------------------------
 
       const assistantMessage = {
         id: `assistant-${Date.now()}`,
         role: 'assistant',
-        content: response.answer
+        content: getResponseText(response)
       }
 
-
-      setMessages((prev) => [
-        ...prev,
+      updateMessages((previousMessages) => [
+        ...previousMessages,
         assistantMessage
       ])
+    } catch (err) {
+      console.error('AI Coach error:', err)
 
-    }
-
-    catch (err) {
-
-      console.error(
-        'AI Coach error:',
-        err
-      )
-
-
-      setError(
+      const errorMessage =
+        err?.response?.data?.detail ||
+        err?.response?.data?.message ||
         err?.message ||
         'Something went wrong while getting a response. Please try again.'
-      )
 
-    }
-
-    finally {
-
+      setError(errorMessage)
+    } finally {
       setIsThinking(false)
-
     }
-
   }
 
-
   // ==========================================================
-  // ENTER KEY
+  // KEYBOARD HANDLER
   // ==========================================================
 
   const handleKeyDown = (event) => {
-
-    if (
-      event.key === 'Enter' &&
-      !event.shiftKey
-    ) {
-
+    if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
-
       handleSend()
-
     }
-
   }
 
+  // ==========================================================
+  // CHANGE COACHING MODE
+  // ==========================================================
+
+  const handleModeChange = (modeId) => {
+    if (isThinking) {
+      return
+    }
+
+    setSelectedMode(modeId)
+    setError('')
+  }
 
   // ==========================================================
   // CLEAR CHAT
   // ==========================================================
 
   const handleClearChat = () => {
+    if (isThinking) {
+      return
+    }
 
-    // --------------------------------------------------------
-    // Clearing the visible messages should ALSO create a new
-    // LangGraph thread.
-    // --------------------------------------------------------
+    threadIdRef.current = createThreadId()
 
-    threadIdRef.current =
-      crypto.randomUUID()
+    const welcomeMessage = {
+      id: `welcome-${Date.now()}`,
+      role: 'assistant',
+      content: problemContext
+        ? `Let’s start fresh with **${problemContext.title}**. What would you like help with?`
+        : 'Let’s start fresh. What would you like help with?'
+    }
 
-
-    setMessages([
-      {
-        id: `welcome-${Date.now()}`,
-        role: 'assistant',
-        content: problemContext
-          ? `Let’s start fresh with **${problemContext.title}**. What would you like help with?`
-          : 'Let’s start fresh. What would you like help with?'
-      }
-    ])
-
+    messagesRef.current = [welcomeMessage]
+    setMessages([welcomeMessage])
 
     setInput('')
+    setAttachedFile(null)
     setError('')
+    setShowContext(false)
 
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
   }
 
-
   // ==========================================================
-  // CHANGE MODE
+  // TOGGLE CODE CONTEXT
   // ==========================================================
 
-  const handleModeChange = (mode) => {
-
-    setSelectedMode(mode)
-    setError('')
-
+  const handleToggleContext = () => {
+    setShowContext((previous) => !previous)
   }
-
 
   // ==========================================================
   // RENDER
   // ==========================================================
 
   return (
-
     <div className="max-w-[1450px] mx-auto pb-8">
-
       {/* ======================================================
           PAGE HEADER
       ====================================================== */}
 
       <div className="mb-5">
-
         <div className="flex items-center justify-between gap-4">
-
           <div>
-
             <div className="flex items-center gap-2.5">
-
               <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
-
                 <Sparkles size={17} />
-
               </div>
 
-
               <div>
-
                 <h1 className="text-xl font-bold tracking-tight text-slate-900">
                   AI Coach
                 </h1>
@@ -712,18 +789,11 @@ function AICoach() {
                 <p className="mt-0.5 text-xs text-slate-500">
                   Your personal DSA learning assistant
                 </p>
-
               </div>
-
             </div>
-
           </div>
 
-
-          {/* STATUS */}
-
           <div className="hidden sm:flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-white">
-
             <span
               className={`w-2 h-2 rounded-full ${
                 isThinking
@@ -733,91 +803,59 @@ function AICoach() {
             />
 
             <span className="text-[11px] font-semibold text-slate-600">
-
-              {isThinking
-                ? 'Thinking...'
-                : 'Ready'}
-
+              {isThinking ? 'Thinking...' : 'Ready'}
             </span>
-
           </div>
-
         </div>
-
       </div>
-
 
       {/* ======================================================
           MAIN WORKSPACE
       ====================================================== */}
 
       <div className="grid grid-cols-1 xl:grid-cols-[270px_minmax(0,1fr)] gap-4">
-
-
         {/* ====================================================
             LEFT SIDEBAR
         ==================================================== */}
 
         <aside className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-
-
-          {/* COACHING MODES */}
+          {/* --------------------------------------------------
+              COACHING MODES
+          -------------------------------------------------- */}
 
           <div className="p-4">
-
             <div className="px-2 mb-3">
-
               <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
                 Coaching Modes
               </p>
-
             </div>
 
-
             <div className="space-y-1.5">
-
-              {coachingModes.map((mode) => {
-
+              {COACHING_MODES.map((mode) => {
                 const Icon = mode.icon
-
-                const isActive =
-                  selectedMode === mode.id
-
+                const isActive = selectedMode === mode.id
 
                 return (
-
                   <button
                     key={mode.id}
                     type="button"
-                    onClick={() =>
-                      handleModeChange(mode.id)
-                    }
+                    onClick={() => handleModeChange(mode.id)}
+                    disabled={isThinking}
                     className={`
-                      w-full
-                      text-left
-                      p-3
-                      rounded-xl
-                      border
-                      transition
+                      w-full text-left p-3 rounded-xl border transition
                       ${
                         isActive
                           ? 'border-blue-100 bg-blue-50/70'
                           : 'border-transparent hover:border-slate-200 hover:bg-slate-50'
                       }
+                      disabled:opacity-60
+                      disabled:cursor-not-allowed
                     `}
                   >
-
                     <div className="flex items-start gap-3">
-
                       <div
                         className={`
-                          w-8
-                          h-8
-                          rounded-lg
-                          flex
-                          items-center
-                          justify-center
-                          shrink-0
+                          w-8 h-8 rounded-lg flex items-center justify-center shrink-0
                           ${
                             isActive
                               ? 'bg-blue-600 text-white'
@@ -825,18 +863,13 @@ function AICoach() {
                           }
                         `}
                       >
-
                         <Icon size={15} />
-
                       </div>
 
-
                       <div className="min-w-0">
-
                         <p
                           className={`
-                            text-xs
-                            font-semibold
+                            text-xs font-semibold
                             ${
                               isActive
                                 ? 'text-blue-700'
@@ -847,127 +880,92 @@ function AICoach() {
                           {mode.label}
                         </p>
 
-
                         <p className="mt-0.5 text-[10px] leading-4 text-slate-500">
                           {mode.description}
                         </p>
-
                       </div>
-
                     </div>
-
                   </button>
-
                 )
-
               })}
-
             </div>
-
           </div>
 
-
-          {/* CURRENT PROBLEM */}
+          {/* --------------------------------------------------
+              CURRENT PROBLEM
+          -------------------------------------------------- */}
 
           <div className="border-t border-slate-100 p-4">
-
             <div className="flex items-center justify-between mb-3">
-
               <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
                 Current Problem
               </p>
 
-
               {hasProblemContext && (
-
                 <Check
                   size={13}
                   className="text-emerald-500"
                 />
-
               )}
-
             </div>
 
-
             {hasProblemContext ? (
-
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-
                 <div className="flex items-start gap-2.5">
-
                   <div className="w-8 h-8 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
-
                     <FileCode2
                       size={15}
                       className="text-blue-600"
                     />
-
                   </div>
 
-
                   <div className="min-w-0">
-
                     <p className="text-xs font-semibold text-slate-800 truncate">
                       {problemContext.title}
                     </p>
 
-
                     <div className="flex items-center gap-2 mt-1">
+                      {problemContext.difficulty && (
+                        <>
+                          <span className="text-[10px] text-emerald-600 font-medium">
+                            {problemContext.difficulty}
+                          </span>
 
-                      <span className="text-[10px] text-emerald-600 font-medium">
-                        {problemContext.difficulty}
-                      </span>
-
-
-                      <span className="text-slate-300">
-                        •
-                      </span>
-
+                          <span className="text-slate-300">
+                            •
+                          </span>
+                        </>
+                      )}
 
                       <span className="text-[10px] text-slate-500">
                         {language}
                       </span>
-
                     </div>
-
                   </div>
-
                 </div>
-
               </div>
-
             ) : (
-
               <div className="rounded-xl border border-dashed border-slate-200 p-3">
-
                 <p className="text-[11px] leading-4 text-slate-500">
-                  Open a problem from Practice to give your coach more context.
+                  Open a problem from Practice to give your
+                  coach more context.
                 </p>
-
               </div>
-
             )}
-
           </div>
 
-
-          {/* CODE CONTEXT */}
+          {/* --------------------------------------------------
+              CODE CONTEXT
+          -------------------------------------------------- */}
 
           {hasProblemContext && (
-
             <div className="border-t border-slate-100 p-4">
-
               <button
                 type="button"
-                onClick={() =>
-                  setShowContext((prev) => !prev)
-                }
+                onClick={handleToggleContext}
                 className="w-full flex items-center justify-between text-left"
               >
-
                 <div className="flex items-center gap-2">
-
                   <Code2
                     size={14}
                     className="text-slate-400"
@@ -976,76 +974,50 @@ function AICoach() {
                   <span className="text-[11px] font-semibold text-slate-600">
                     Code context
                   </span>
-
                 </div>
-
 
                 <ChevronDown
                   size={14}
                   className={`
-                    text-slate-400
-                    transition
-                    ${
-                      showContext
-                        ? 'rotate-180'
-                        : ''
-                    }
+                    text-slate-400 transition
+                    ${showContext ? 'rotate-180' : ''}
                   `}
                 />
-
               </button>
 
-
               {showContext && (
-
                 <div className="mt-3">
-
                   <div className="flex items-center justify-between mb-2">
-
                     <span className="text-[10px] text-slate-400 uppercase tracking-wider">
                       {language}
                     </span>
-
                   </div>
 
-
-                  <pre className="max-h-36 overflow-auto rounded-lg bg-slate-950 p-3 text-[10px] leading-4 text-slate-300 font-mono">
+                  <pre className="max-h-36 overflow-auto rounded-lg bg-slate-950 p-3 text-[10px] leading-4 text-slate-300 font-mono whitespace-pre-wrap">
                     {code || 'No code available.'}
                   </pre>
-
                 </div>
-
               )}
-
             </div>
-
           )}
-
         </aside>
 
-
         {/* ====================================================
-            CHAT AREA
+            CHAT CONTAINER
         ==================================================== */}
 
         <section className="h-[700px] bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden flex flex-col">
-
-
-          {/* CHAT HEADER */}
+          {/* --------------------------------------------------
+              CHAT HEADER
+          -------------------------------------------------- */}
 
           <div className="h-14 shrink-0 px-5 border-b border-slate-100 flex items-center justify-between">
-
             <div className="flex items-center gap-3">
-
               <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
-
                 <Bot size={16} />
-
               </div>
 
-
               <div>
-
                 <p className="text-xs font-semibold text-slate-800">
                   DSA Coach
                 </p>
@@ -1053,123 +1025,117 @@ function AICoach() {
                 <p className="text-[10px] text-slate-400">
                   {currentMode.label}
                 </p>
-
               </div>
-
             </div>
-
 
             <button
               type="button"
               onClick={handleClearChat}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-medium text-slate-500 hover:text-slate-700 hover:bg-slate-50 transition"
+              disabled={isThinking}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-medium text-slate-500 hover:text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition"
               title="Clear conversation"
             >
-
               <RefreshCcw size={12} />
-
               Clear
-
             </button>
-
           </div>
 
-
-          {/* MESSAGES */}
+          {/* --------------------------------------------------
+              CHAT HISTORY
+          -------------------------------------------------- */}
 
           <div className="flex-1 min-h-0 overflow-y-auto p-5">
-
             <div className="max-w-3xl mx-auto space-y-5">
-
               {messages.map((message) => {
-
-                const isUser =
-                  message.role === 'user'
-
+                const isUser = message.role === 'user'
 
                 return (
-
                   <div
                     key={message.id}
-                    className={`
-                      flex
-                      gap-3
-                      ${
-                        isUser
-                          ? 'justify-end'
-                          : 'justify-start'
-                      }
-                    `}
+                    className={`flex gap-3 ${
+                      isUser
+                        ? 'justify-end'
+                        : 'justify-start'
+                    }`}
                   >
+                    {/* AI ICON */}
 
                     {!isUser && (
-
                       <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 mt-0.5">
-
                         <Sparkles size={13} />
-
                       </div>
-
                     )}
 
-
                     <div
-                      className={`
-                        max-w-[78%]
-                        ${
-                          isUser
-                            ? 'order-first'
-                            : ''
-                        }
-                      `}
+                      className={`max-w-[78%] ${
+                        isUser ? 'order-first' : ''
+                      }`}
                     >
+                      {/* MESSAGE BUBBLE */}
 
                       <div
                         className={`
-                          rounded-2xl
-                          px-4
-                          py-3
+                          rounded-2xl px-4 py-3
                           ${
                             isUser
-                              ? 'bg-slate-50 border border-slate-200 text-white rounded-tr-md'
+                              ? 'bg-blue-600 border border-blue-600 text-white rounded-tr-md'
                               : 'bg-slate-50 border border-slate-200 text-slate-700 rounded-tl-md'
                           }
                         `}
                       >
+                        {/* ATTACHED FILE */}
 
-                        {/* ------------------------------------------------
-                            IMPORTANT:
-                            Markdown must NOT be wrapped inside <p>.
-                            ReactMarkdown creates its own paragraphs,
-                            code blocks, lists, headings, etc.
-                        ------------------------------------------------- */}
+                        {message.file && (
+                          <div
+                            className={`
+                              mb-2 inline-flex items-center gap-1.5
+                              text-[11px] px-2.5 py-1 rounded-md
+                              ${
+                                isUser
+                                  ? 'bg-blue-700 text-blue-100'
+                                  : 'bg-slate-200 text-slate-700'
+                              }
+                            `}
+                          >
+                            <Paperclip size={12} />
+
+                            <span className="font-medium truncate max-w-[150px]">
+                              {message.file.name}
+                            </span>
+
+                            <span className="opacity-75">
+                              (
+                              {formatFileSize(
+                                message.file.size
+                              )}
+                              )
+                            </span>
+                          </div>
+                        )}
+
+                        {/* CONTENT */}
 
                         <div
                           className={`
-                            text-xs
-                            leading-6
+                            text-xs leading-6
                             ${
                               isUser
-                                ? 'text-slate-100'
+                                ? 'text-white'
                                 : 'text-slate-700'
                             }
                           `}
                         >
-
                           {renderMessageContent(
                             message.content
                           )}
-
                         </div>
-
                       </div>
 
+                      {/* MESSAGE AUTHOR */}
 
                       <p
                         className={`
-                          mt-1.5
-                          text-[9px]
-                          text-slate-400
+                          mt-1.5 text-[9px] text-slate-400
                           ${
                             isUser
                               ? 'text-right'
@@ -1177,52 +1143,34 @@ function AICoach() {
                           }
                         `}
                       >
-
-                        {isUser
-                          ? 'You'
-                          : 'AI Coach'}
-
+                        {isUser ? 'You' : 'AI Coach'}
                       </p>
-
                     </div>
 
+                    {/* USER ICON */}
 
                     {isUser && (
-
                       <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center shrink-0 mt-0.5">
-
                         <MessageCircle size={13} />
-
                       </div>
-
                     )}
-
                   </div>
-
                 )
-
               })}
 
-
-              {/* THINKING */}
+              {/* ------------------------------------------------
+                  THINKING INDICATOR
+              ------------------------------------------------ */}
 
               {isThinking && (
-
                 <div className="flex items-start gap-3">
-
                   <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
-
                     <Sparkles size={13} />
-
                   </div>
 
-
                   <div className="rounded-2xl rounded-tl-md bg-slate-50 border border-slate-200 px-4 py-3">
-
                     <div className="flex items-center gap-1.5">
-
                       <span className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce" />
-
 
                       <span
                         className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce"
@@ -1231,93 +1179,123 @@ function AICoach() {
                         }}
                       />
 
-
                       <span
                         className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce"
                         style={{
                           animationDelay: '240ms'
                         }}
                       />
-
                     </div>
-
                   </div>
-
                 </div>
-
               )}
 
-
-              {/* ERROR */}
+              {/* ------------------------------------------------
+                  ERROR MESSAGE
+              ------------------------------------------------ */}
 
               {error && (
-
                 <div className="rounded-xl border border-red-200 bg-red-50 p-3">
-
                   <div className="flex items-start gap-2">
-
                     <X
                       size={14}
-                      className="text-red-500 mt-0.5"
+                      className="text-red-500 mt-0.5 shrink-0"
                     />
-
 
                     <p className="text-xs text-red-600">
                       {error}
                     </p>
-
                   </div>
-
                 </div>
-
               )}
 
-
               <div ref={messagesEndRef} />
-
             </div>
-
           </div>
 
-
-          {/* QUICK PROMPTS */}
+          {/* ==================================================
+              QUICK PROMPTS
+          ================================================== */}
 
           <div className="px-5 pb-3">
-
             <div className="max-w-3xl mx-auto">
-
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
-
-                {quickPrompts.map((prompt) => (
-
+                {QUICK_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     disabled={isThinking}
-                    onClick={() =>
-                      handleSend(prompt)
-                    }
+                    onClick={() => handleSend(prompt)}
                     className="shrink-0 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-[10px] font-medium text-slate-500 hover:border-blue-200 hover:text-blue-600 hover:bg-blue-50/40 disabled:opacity-50 transition"
                   >
                     {prompt}
                   </button>
-
                 ))}
-
               </div>
-
             </div>
-
           </div>
 
-
-          {/* INPUT */}
+          {/* ==================================================
+              INPUT AREA
+          ================================================== */}
 
           <div className="px-5 pb-5">
-
             <div className="max-w-3xl mx-auto">
+              {/* HIDDEN FILE INPUT */}
+
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+                className="hidden"
+                accept={ACCEPTED_FILE_TYPES}
+              />
+
+              {/* INPUT CONTAINER */}
 
               <div className="relative rounded-xl border border-slate-200 bg-white shadow-sm focus-within:border-blue-300 focus-within:ring-2 focus-within:ring-blue-50 transition">
+                {/* ----------------------------------------------
+                    ATTACHED FILE PREVIEW
+                ---------------------------------------------- */}
+
+                {attachedFile && (
+                  <div className="pt-3 px-4 flex items-center">
+                    <div className="inline-flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-700 max-w-full">
+                      <Paperclip
+                        size={13}
+                        className="text-slate-500 shrink-0"
+                      />
+
+                      <span
+                        className="font-medium truncate max-w-[180px]"
+                        title={attachedFile.name}
+                      >
+                        {attachedFile.name}
+                      </span>
+
+                      <span className="text-[10px] text-slate-400 shrink-0">
+                        (
+                        {formatFileSize(
+                          attachedFile.size
+                        )}
+                        )
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={handleRemoveFile}
+                        className="ml-1 text-slate-400 hover:text-red-500 p-0.5 rounded transition"
+                        title="Remove attachment"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* ----------------------------------------------
+                    TEXTAREA
+                ---------------------------------------------- */}
 
                 <textarea
                   value={input}
@@ -1328,64 +1306,55 @@ function AICoach() {
                   placeholder="Ask your coach anything..."
                   rows={2}
                   disabled={isThinking}
-                  className="w-full resize-none bg-white px-4 py-3 pr-14 text-xs text-slate-700 placeholder:text-slate-400 outline-none disabled:bg-white"
+                  className="w-full resize-none bg-white px-4 py-3 pr-24 text-xs text-slate-700 placeholder:text-slate-400 outline-none disabled:bg-white"
                 />
 
+                {/* ----------------------------------------------
+                    ACTION BUTTONS
+                ---------------------------------------------- */}
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSend()
-                  }
-                  disabled={
-                    !input.trim() ||
-                    isThinking
-                  }
-                  className="absolute right-3 bottom-3 w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-500 disabled:bg-slate-200 disabled:text-slate-400 transition"
-                  title="Send message"
-                >
+                <div className="absolute right-3 bottom-3 flex items-center gap-1.5">
+                  {/* ATTACH */}
 
-                  <Send size={14} />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      fileInputRef.current?.click()
+                    }
+                    disabled={isThinking}
+                    className="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center hover:bg-slate-200 hover:text-slate-700 disabled:opacity-50 transition"
+                    title="Attach code or text file"
+                  >
+                    <Paperclip size={15} />
+                  </button>
 
-                </button>
+                  {/* SEND */}
 
+                  <button
+                    type="button"
+                    onClick={() => handleSend()}
+                    disabled={
+                      (!input.trim() && !attachedFile) ||
+                      isThinking
+                    }
+                    className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700 disabled:opacity-50 disabled:bg-slate-300 transition"
+                    title="Send message"
+                  >
+                    <Send size={15} />
+                  </button>
+                </div>
               </div>
 
+              {/* INPUT HELP */}
 
-              <div className="flex items-center justify-between mt-2 px-1">
-
-                <p className="text-[9px] text-slate-400">
-                  AI Coach can make mistakes. Use it as a learning assistant.
-                </p>
-
-
-                {hasProblemContext && (
-
-                  <div className="hidden sm:flex items-center gap-1.5 text-[9px] text-slate-400">
-
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-
-                    Problem context attached
-
-                  </div>
-
-                )}
-
-              </div>
-
+              <p className="mt-2 text-[9px] text-slate-400 text-right">
+                Press Enter to send • Shift + Enter for a new
+                line
+              </p>
             </div>
-
           </div>
-
         </section>
-
       </div>
-
     </div>
-
   )
-
 }
-
-
-export default AICoach
