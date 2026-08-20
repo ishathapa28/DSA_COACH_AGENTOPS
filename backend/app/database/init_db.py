@@ -1,10 +1,8 @@
 from sqlalchemy import text
 
-from app.databse.database import Base, engine
-
+from app.database.database import Base, engine
 # Import models so SQLAlchemy registers them.
-from app.models import Problem, KnowledgeChunk
-
+from app.database.models import KnowledgeChunk
 
 def initialize_database():
     """

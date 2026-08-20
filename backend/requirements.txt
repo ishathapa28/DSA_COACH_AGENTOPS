@@ -45,7 +45,7 @@ langgraph>=1.2,<2.0
 langgraph-checkpoint-postgres>=3.0,<4.0
 
 # ---------- LLM ----------
-openai>=1.40,<2.0
+openai>=2.45.0,<4.0
 
 # ---------- EMBEDDINGS ----------
 sentence-transformers>=3.0,<4.0

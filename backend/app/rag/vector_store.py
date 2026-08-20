@@ -3,6 +3,8 @@
 # PostgreSQL + pgvector
 # ============================================================
 
+from typing import Any, Dict, List
+
 from sqlalchemy import text
 
 from app.database.database import SessionLocal
@@ -16,6 +18,8 @@ EMBEDDING_DIMENSION = 384
 
 TABLE_NAME = "knowledge_chunks"
 
+SIMILARITY_OPERATOR = "<=>"
+
 
 # ============================================================
 # DATABASE CONNECTION
@@ -25,21 +29,44 @@ def get_vector_store_session():
     """
     Return a SQLAlchemy database session.
 
-    PostgreSQL is the actual vector store.
-    pgvector stores and searches the embeddings.
+    PostgreSQL + pgvector is used as the vector store.
     """
 
     return SessionLocal()
 
 
 # ============================================================
+# CHECK DATABASE CONNECTION
+# ============================================================
+
+def check_database_connection() -> bool:
+    """
+    Check whether PostgreSQL is reachable.
+    """
+
+    db = SessionLocal()
+
+    try:
+        result = db.execute(
+            text("SELECT 1")
+        ).scalar()
+
+        return result == 1
+
+    except Exception:
+        return False
+
+    finally:
+        db.close()
+
+
+# ============================================================
 # CHECK PGVECTOR
 # ============================================================
 
-def check_pgvector():
+def check_pgvector() -> bool:
     """
-    Check whether the pgvector extension
-    is installed in PostgreSQL.
+    Check whether the pgvector extension is installed.
     """
 
     db = SessionLocal()
@@ -49,17 +76,55 @@ def check_pgvector():
         result = db.execute(
             text(
                 """
-                SELECT extname
-                FROM pg_extension
-                WHERE extname = 'vector'
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_extension
+                    WHERE extname = 'vector'
+                )
                 """
             )
         ).scalar()
 
-        return result == "vector"
+        return bool(result)
+
+    except Exception:
+        return False
 
     finally:
+        db.close()
 
+
+# ============================================================
+# CHECK KNOWLEDGE CHUNKS TABLE
+# ============================================================
+
+def check_knowledge_chunks_table() -> bool:
+    """
+    Check whether the knowledge_chunks table exists.
+    """
+
+    db = SessionLocal()
+
+    try:
+
+        result = db.execute(
+            text(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM information_schema.tables
+                    WHERE table_name = 'knowledge_chunks'
+                )
+                """
+            )
+        ).scalar()
+
+        return bool(result)
+
+    except Exception:
+        return False
+
+    finally:
         db.close()
 
 
@@ -67,7 +132,7 @@ def check_pgvector():
 # COUNT STORED CHUNKS
 # ============================================================
 
-def get_chunk_count():
+def get_chunk_count() -> int:
     """
     Return the total number of knowledge chunks
     stored in PostgreSQL.
@@ -86,10 +151,9 @@ def get_chunk_count():
             )
         ).scalar()
 
-        return result or 0
+        return int(result or 0)
 
     finally:
-
         db.close()
 
 
@@ -97,10 +161,10 @@ def get_chunk_count():
 # COUNT EMBEDDED CHUNKS
 # ============================================================
 
-def get_embedded_chunk_count():
+def get_embedded_chunk_count() -> int:
     """
-    Return the number of chunks that have
-    a non-null embedding.
+    Return the number of knowledge chunks
+    that contain an embedding.
     """
 
     db = SessionLocal()
@@ -117,10 +181,39 @@ def get_embedded_chunk_count():
             )
         ).scalar()
 
-        return result or 0
+        return int(result or 0)
 
     finally:
+        db.close()
 
+
+# ============================================================
+# COUNT MISSING EMBEDDINGS
+# ============================================================
+
+def get_missing_embedding_count() -> int:
+    """
+    Return the number of knowledge chunks
+    that do not have an embedding.
+    """
+
+    db = SessionLocal()
+
+    try:
+
+        result = db.execute(
+            text(
+                """
+                SELECT COUNT(*)
+                FROM knowledge_chunks
+                WHERE embedding IS NULL
+                """
+            )
+        ).scalar()
+
+        return int(result or 0)
+
+    finally:
         db.close()
 
 
@@ -129,26 +222,51 @@ def get_embedded_chunk_count():
 # ============================================================
 
 def similarity_search(
-    query_embedding,
-    limit=5,
-):
+    query_embedding: List[float],
+    limit: int = 5,
+) -> List[Any]:
     """
-    Perform vector similarity search using pgvector.
+    Perform cosine similarity search using pgvector.
 
-    `<=>` is pgvector's cosine distance operator.
+    pgvector's <=> operator returns cosine distance.
 
-    Smaller distance = more similar vector.
+    Smaller distance = more similar.
+
+    Parameters
+    ----------
+    query_embedding:
+        Query embedding vector with 384 dimensions.
+
+    limit:
+        Number of results to return.
     """
+
+    # --------------------------------------------------------
+    # Validate embedding
+    # --------------------------------------------------------
 
     if not query_embedding:
         return []
 
     if len(query_embedding) != EMBEDDING_DIMENSION:
+
         raise ValueError(
-            f"Expected embedding dimension "
-            f"{EMBEDDING_DIMENSION}, "
+            "Invalid query embedding dimension. "
+            f"Expected {EMBEDDING_DIMENSION}, "
             f"received {len(query_embedding)}."
         )
+
+    # --------------------------------------------------------
+    # Validate limit
+    # --------------------------------------------------------
+
+    if limit <= 0:
+        return []
+
+    # Prevent accidentally requesting an unreasonable
+    # number of rows.
+
+    limit = min(int(limit), 100)
 
     db = SessionLocal()
 
@@ -160,9 +278,11 @@ def similarity_search(
                 SELECT
                     id,
                     problem_id,
+                    title,
+                    topic,
+                    difficulty,
+                    pattern,
                     section,
-                    section_title,
-                    chunk_index,
                     content,
                     source,
 
@@ -183,25 +303,25 @@ def similarity_search(
                 """
             ),
             {
-                "query_embedding": str(
-                    query_embedding
-                ),
-                "limit": int(limit),
+                "query_embedding": str(query_embedding),
+                "limit": limit,
             },
         ).fetchall()
 
         return rows
 
     finally:
-
         db.close()
 
 
 # ============================================================
-# VECTOR STORE INFORMATION
+# GET VECTOR STORE INFORMATION
 # ============================================================
 
-def get_vector_store_info():
+def get_vector_store_info() -> Dict[str, Any]:
+    """
+    Return information about the vector store.
+    """
 
     return {
         "database": "PostgreSQL",
@@ -209,6 +329,49 @@ def get_vector_store_info():
         "table": TABLE_NAME,
         "embedding_dimension": EMBEDDING_DIMENSION,
         "similarity_metric": "cosine distance",
+        "operator": SIMILARITY_OPERATOR,
+    }
+
+
+# ============================================================
+# GET VECTOR STORE STATUS
+# ============================================================
+
+def get_vector_store_status() -> Dict[str, Any]:
+    """
+    Return a complete health/status report for the vector store.
+    """
+
+    database_connected = check_database_connection()
+
+    pgvector_available = False
+    table_exists = False
+    total_chunks = 0
+    embedded_chunks = 0
+    missing_embeddings = 0
+
+    if database_connected:
+
+        pgvector_available = check_pgvector()
+
+        table_exists = check_knowledge_chunks_table()
+
+        if table_exists:
+
+            total_chunks = get_chunk_count()
+
+            embedded_chunks = get_embedded_chunk_count()
+
+            missing_embeddings = get_missing_embedding_count()
+
+    return {
+        "database_connected": database_connected,
+        "pgvector_available": pgvector_available,
+        "table_exists": table_exists,
+        "total_chunks": total_chunks,
+        "embedded_chunks": embedded_chunks,
+        "missing_embeddings": missing_embeddings,
+        "embedding_dimension": EMBEDDING_DIMENSION,
     }
 
 
@@ -223,6 +386,10 @@ if __name__ == "__main__":
     print(" POSTGRESQL + PGVECTOR VECTOR STORE")
     print("==============================================")
 
+    # --------------------------------------------------------
+    # Vector store information
+    # --------------------------------------------------------
+
     print()
     print("Vector store information:")
 
@@ -233,6 +400,29 @@ if __name__ == "__main__":
         print(
             f"{key}: {value}"
         )
+
+    # --------------------------------------------------------
+    # Database connection
+    # --------------------------------------------------------
+
+    print()
+    print("Checking PostgreSQL connection...")
+
+    if check_database_connection():
+
+        print(
+            "PostgreSQL connection: OK"
+        )
+
+    else:
+
+        print(
+            "PostgreSQL connection: FAILED"
+        )
+
+    # --------------------------------------------------------
+    # pgvector
+    # --------------------------------------------------------
 
     print()
     print("Checking pgvector...")
@@ -249,14 +439,39 @@ if __name__ == "__main__":
             "pgvector extension: NOT FOUND"
         )
 
+    # --------------------------------------------------------
+    # knowledge_chunks table
+    # --------------------------------------------------------
+
     print()
-    print("Checking knowledge chunks...")
+    print("Checking knowledge_chunks table...")
+
+    if check_knowledge_chunks_table():
+
+        print(
+            "knowledge_chunks table: OK"
+        )
+
+    else:
+
+        print(
+            "knowledge_chunks table: NOT FOUND"
+        )
+
+    # --------------------------------------------------------
+    # Chunk statistics
+    # --------------------------------------------------------
+
+    print()
+    print("Checking stored knowledge chunks...")
 
     try:
 
         total = get_chunk_count()
 
         embedded = get_embedded_chunk_count()
+
+        missing = get_missing_embedding_count()
 
         print(
             f"Total chunks: {total}"
@@ -266,8 +481,40 @@ if __name__ == "__main__":
             f"Chunks with embeddings: {embedded}"
         )
 
+        print(
+            f"Chunks without embeddings: {missing}"
+        )
+
     except Exception as error:
 
         print(
             f"Database error: {error}"
         )
+
+    # --------------------------------------------------------
+    # Final status
+    # --------------------------------------------------------
+
+    print()
+    print("Vector store status:")
+
+    try:
+
+        status = get_vector_store_status()
+
+        for key, value in status.items():
+
+            print(
+                f"{key}: {value}"
+            )
+
+    except Exception as error:
+
+        print(
+            f"Status error: {error}"
+        )
+
+    print()
+    print("==============================================")
+    print(" VECTOR STORE CHECK COMPLETED")
+    print("==============================================")
