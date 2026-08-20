@@ -11,9 +11,11 @@ import {
   RefreshCcw,
   Send,
   Sparkles,
+  Target,
   X,
   Search,
-  FileCode2
+  FileCode2,
+  Paperclip
 } from 'lucide-react'
 
 import ReactMarkdown from 'react-markdown'
@@ -24,6 +26,46 @@ import 'katex/dist/katex.min.css'
 import { useLocation } from 'react-router-dom'
 
 import { getCoachResponse } from '../../services/aiCoachService'
+
+
+// ============================================================
+// FILE ATTACHMENT CONFIGURATION
+// ============================================================
+
+const ALLOWED_EXTENSIONS = [
+  'txt',
+  'py',
+  'java',
+  'cpp',
+  'c',
+  'h',
+  'hpp',
+  'js',
+  'jsx',
+  'ts',
+  'tsx',
+  'html',
+  'css',
+  'sql',
+  'php',
+  'go',
+  'rs',
+  'kt',
+  'json',
+  'xml',
+  'md'
+]
+
+const ACCEPTED_FILE_TYPES =
+  ALLOWED_EXTENSIONS
+    .map(
+      (extension) =>
+        `.${extension}`
+    )
+    .join(',')
+
+const MAX_FILE_SIZE =
+  1024 * 1024
 
 
 // ============================================================
@@ -54,6 +96,12 @@ const coachingModes = [
     label: 'Review my code',
     description: 'Get feedback on your current solution.',
     icon: Code2
+  },
+  {
+    id: 'roadmap',
+    label: 'Roadmap Guidance',
+    description: 'Decide what to learn next in your DSA journey.',
+    icon: Target
   }
 ]
 
@@ -71,49 +119,130 @@ const quickPrompts = [
 
 
 // ============================================================
-// MESSAGE CONTENT
+// HELPER FUNCTIONS
 // ============================================================
-//
-// ReactMarkdown handles:
-// - **bold**
-// - *italic*
-// - `inline code`
-// - ```code blocks```
-// - headings
-// - lists
-// - links
-// - LaTeX math using remark-math + rehype-katex
-//
-// Example:
-// $$O(\log N)$$
-// will be rendered as mathematical notation instead of showing
-// the dollar signs.
-//
+
+function createThreadId() {
+
+  if (
+    typeof crypto !== 'undefined' &&
+    typeof crypto.randomUUID === 'function'
+  ) {
+    return crypto.randomUUID()
+  }
+
+  return (
+    `thread-${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 10)}`
+  )
+
+}
+
+
+function formatFileSize(bytes) {
+
+  if (bytes < 1024) {
+    return `${bytes} B`
+  }
+
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`
+  }
+
+  return `${(
+    bytes /
+    (1024 * 1024)
+  ).toFixed(1)} MB`
+
+}
+
+
+function getFileExtension(fileName) {
+
+  if (
+    !fileName ||
+    !fileName.includes('.')
+  ) {
+    return ''
+  }
+
+  return fileName
+    .split('.')
+    .pop()
+    .toLowerCase()
+
+}
+
+
+function getResponseText(response) {
+
+  if (
+    response === null ||
+    response === undefined
+  ) {
+    return 'I could not generate a response. Please try again.'
+  }
+
+  if (
+    typeof response === 'string'
+  ) {
+    return response
+  }
+
+  if (
+    typeof response === 'object'
+  ) {
+    return (
+      response.answer ||
+      response.response ||
+      response.content ||
+      response.message ||
+      'I could not generate a response. Please try again.'
+    )
+  }
+
+  return String(response)
+
+}
+
+
+// ============================================================
+// MARKDOWN MESSAGE RENDERER
+// ============================================================
 
 function renderMessageContent(content) {
 
-  if (content === null || content === undefined) {
+  if (
+    content === null ||
+    content === undefined
+  ) {
     return null
   }
 
 
-  // ----------------------------------------------------------
-  // Make sure content is always a string
-  // ----------------------------------------------------------
+  if (
+    typeof content !== 'string'
+  ) {
 
-  if (typeof content !== 'string') {
-
-    if (typeof content === 'object') {
+    if (
+      typeof content === 'object'
+    ) {
 
       content =
         content.answer ||
         content.response ||
         content.content ||
-        JSON.stringify(content, null, 2)
+        JSON.stringify(
+          content,
+          null,
+          2
+        )
 
     } else {
 
-      content = String(content)
+      content =
+        String(content)
 
     }
 
@@ -122,14 +251,13 @@ function renderMessageContent(content) {
 
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkMath]}
-      rehypePlugins={[rehypeKatex]}
-
+      remarkPlugins={[
+        remarkMath
+      ]}
+      rehypePlugins={[
+        rehypeKatex
+      ]}
       components={{
-
-        // ----------------------------------------------------
-        // Paragraph
-        // ----------------------------------------------------
 
         p: ({ children }) => (
           <p className="mb-3 last:mb-0 text-slate-700">
@@ -138,21 +266,19 @@ function renderMessageContent(content) {
         ),
 
 
-        // ----------------------------------------------------
-        // Headings
-        // ----------------------------------------------------
-
         h1: ({ children }) => (
           <h1 className="text-base font-bold text-slate-900 mb-3 mt-4 first:mt-0">
             {children}
           </h1>
         ),
 
+
         h2: ({ children }) => (
           <h2 className="text-sm font-bold text-slate-900 mb-2 mt-4 first:mt-0">
             {children}
           </h2>
         ),
+
 
         h3: ({ children }) => (
           <h3 className="text-sm font-semibold text-slate-900 mb-2 mt-3 first:mt-0">
@@ -161,15 +287,19 @@ function renderMessageContent(content) {
         ),
 
 
-        // ----------------------------------------------------
-        // Strong / Bold
-        // ----------------------------------------------------
+        h4: ({ children }) => (
+          <h4 className="text-sm font-semibold text-slate-900 mb-2 mt-3 first:mt-0">
+            {children}
+          </h4>
+        ),
+
 
         strong: ({ children }) => (
           <strong className="font-semibold text-slate-900">
             {children}
           </strong>
         ),
+
 
         em: ({ children }) => (
           <em className="italic text-slate-700">
@@ -178,21 +308,19 @@ function renderMessageContent(content) {
         ),
 
 
-        // ----------------------------------------------------
-        // Lists
-        // ----------------------------------------------------
-
         ul: ({ children }) => (
           <ul className="list-disc pl-5 mb-3 space-y-1 text-slate-700">
             {children}
           </ul>
         ),
 
+
         ol: ({ children }) => (
           <ol className="list-decimal pl-5 mb-3 space-y-1 text-slate-700">
             {children}
           </ol>
         ),
+
 
         li: ({ children }) => (
           <li className="leading-6 text-slate-700">
@@ -201,15 +329,23 @@ function renderMessageContent(content) {
         ),
 
 
-        // ----------------------------------------------------
-        // Inline Code
-        // ----------------------------------------------------
+        code: ({
+          className,
+          children,
+          ...props
+        }) => {
 
-        code: ({className, children, ...props }) => {
+          const codeText =
+            String(children)
 
           const isCodeBlock =
-          Boolean(className?.startsWith('language-')) ||
-          String(children).includes('\n')
+            Boolean(
+              className?.startsWith(
+                'language-'
+              )
+            ) ||
+            codeText.includes('\n')
+
 
           if (!isCodeBlock) {
 
@@ -237,20 +373,12 @@ function renderMessageContent(content) {
         },
 
 
-        // ----------------------------------------------------
-        // Code Blocks
-        // ----------------------------------------------------
-
         pre: ({ children }) => (
           <pre className="my-3 overflow-x-auto rounded-xl bg-slate-950 p-4 text-[11px] leading-5 text-slate-200">
             {children}
           </pre>
         ),
 
-
-        // ----------------------------------------------------
-        // Blockquote
-        // ----------------------------------------------------
 
         blockquote: ({ children }) => (
           <blockquote className="border-l-2 border-blue-300 pl-3 my-3 text-slate-600 italic">
@@ -259,20 +387,15 @@ function renderMessageContent(content) {
         ),
 
 
-        // ----------------------------------------------------
-        // Horizontal Rule
-        // ----------------------------------------------------
-
         hr: () => (
           <hr className="my-4 border-slate-200" />
         ),
 
 
-        // ----------------------------------------------------
-        // Links
-        // ----------------------------------------------------
-
-        a: ({ children, href }) => (
+        a: ({
+          children,
+          href
+        }) => (
           <a
             href={href}
             target="_blank"
@@ -281,6 +404,29 @@ function renderMessageContent(content) {
           >
             {children}
           </a>
+        ),
+
+
+        table: ({ children }) => (
+          <div className="my-3 overflow-x-auto">
+            <table className="min-w-full border-collapse text-xs">
+              {children}
+            </table>
+          </div>
+        ),
+
+
+        th: ({ children }) => (
+          <th className="border border-slate-200 bg-slate-100 px-3 py-2 text-left font-semibold text-slate-700">
+            {children}
+          </th>
+        ),
+
+
+        td: ({ children }) => (
+          <td className="border border-slate-200 px-3 py-2 text-slate-700">
+            {children}
+          </td>
         )
 
       }}
@@ -298,75 +444,148 @@ function renderMessageContent(content) {
 
 function AICoach() {
 
-  const location = useLocation()
-
-  const initialMode = location.state?.mode || 'explain'
-  const messagesEndRef = useRef(null)
+  const location =
+    useLocation()
 
 
   // ==========================================================
-  // THREAD ID
+  // LOCATION / INITIAL CONTEXT
   // ==========================================================
 
-  const threadIdRef =
-    useRef(crypto.randomUUID())
+  const locationState =
+    location.state || {}
 
 
-  // ==========================================================
-  // PROBLEM CONTEXT
-  // ==========================================================
+  const initialMode =
+    locationState.mode ||
+    'explain'
+
+
+  const initialMessage =
+    locationState.message ||
+    ''
+
 
   const problemContext =
-    location.state?.problem || null
+    locationState.problem ||
+    null
+
 
   const initialCode =
-    location.state?.code || ''
+    locationState.code ||
+    ''
+
 
   const initialLanguage =
-    location.state?.language || 'java'
+    locationState.language ||
+    'java'
+
+
+  // ==========================================================
+  // REFS
+  // ==========================================================
+
+  const messagesEndRef =
+    useRef(null)
+
+
+  const fileInputRef =
+    useRef(null)
+
+
+  const threadIdRef =
+    useRef(createThreadId())
+
+
+  const messagesRef =
+    useRef([])
 
 
   // ==========================================================
   // STATE
   // ==========================================================
 
-  const [selectedMode, setSelectedMode] = useState(initialMode)
+  const [
+    selectedMode,
+    setSelectedMode
+  ] = useState(
+    initialMode
+  )
 
-  const [language, setLanguage] =
-    useState(initialLanguage)
 
-  const [code, setCode] =
-    useState(initialCode)
+  const [
+    language,
+    setLanguage
+  ] = useState(
+    initialLanguage
+  )
 
-  const [input, setInput] =
-    useState('')
 
-  const [messages, setMessages] =
-    useState([])
+  const [
+    code,
+    setCode
+  ] = useState(
+    initialCode
+  )
 
-  const [isThinking, setIsThinking] =
-    useState(false)
 
-  const [error, setError] =
-    useState('')
+  const [
+    input,
+    setInput
+  ] = useState(
+    initialMessage
+  )
 
-  const [showContext, setShowContext] =
-    useState(false)
+
+  const [
+    attachedFile,
+    setAttachedFile
+  ] = useState(null)
+
+
+  const [
+    messages,
+    setMessages
+  ] = useState([])
+
+
+  const [
+    isThinking,
+    setIsThinking
+  ] = useState(false)
+
+
+  const [
+    error,
+    setError
+  ] = useState('')
+
+
+  const [
+    showContext,
+    setShowContext
+  ] = useState(false)
 
 
   // ==========================================================
   // CURRENT MODE
   // ==========================================================
 
-  const currentMode = useMemo(() => {
+  const currentMode =
+    useMemo(() => {
 
-    return (
-      coachingModes.find(
-        (mode) => mode.id === selectedMode
-      ) || coachingModes[0]
-    )
+      return (
+        coachingModes.find(
+          (mode) =>
+            mode.id ===
+            selectedMode
+        ) ||
+        coachingModes[0]
+      )
 
-  }, [selectedMode])
+    }, [
+      selectedMode
+    ])
 
 
   // ==========================================================
@@ -374,30 +593,66 @@ function AICoach() {
   // ==========================================================
 
   const hasProblemContext =
-    Boolean(problemContext)
+    Boolean(
+      problemContext
+    )
 
 
   // ==========================================================
   // WELCOME MESSAGE
   // ==========================================================
 
-  const createWelcomeMessage = () => {
+  const createWelcomeMessage =
+    () => {
 
-    if (problemContext) {
+      if (
+        problemContext
+      ) {
+
+        return (
+          `I’m ready to help you with **${problemContext.title}**. ` +
+          `What would you like to work on?`
+        )
+
+      }
+
 
       return (
-        `I’m ready to help you with **${problemContext.title}**. ` +
-        `What would you like to work on?`
+        'I’m your DSA Coach. Ask me about a problem, ' +
+        'your approach, complexity, or your code.'
       )
 
     }
 
-    return (
-      'I’m your DSA Coach. Ask me about a problem, ' +
-      'your approach, complexity, or your code.'
-    )
 
-  }
+  // ==========================================================
+  // UPDATE MESSAGES
+  // ==========================================================
+
+  const updateMessages =
+    (updater) => {
+
+      setMessages(
+        (previousMessages) => {
+
+          const nextMessages =
+            typeof updater === 'function'
+              ? updater(
+                  previousMessages
+                )
+              : updater
+
+
+          messagesRef.current =
+            nextMessages
+
+
+          return nextMessages
+
+        }
+      )
+
+    }
 
 
   // ==========================================================
@@ -406,32 +661,98 @@ function AICoach() {
 
   useEffect(() => {
 
-    // --------------------------------------------------------
-    // New problem = new conversation thread
-    // --------------------------------------------------------
-
     threadIdRef.current =
-      crypto.randomUUID()
+      createThreadId()
+
+
+    const nextMode =
+      coachingModes.some(
+        (mode) =>
+          mode.id ===
+          initialMode
+      )
+        ? initialMode
+        : 'explain'
+
 
     setSelectedMode(
-      location.state?.mode || 'explain'
+      nextMode
     )
 
-    setMessages([
-      {
-        id: `welcome-${Date.now()}`,
-        role: 'assistant',
-        content: createWelcomeMessage()
-      }
-    ])
+
+    setLanguage(
+      initialLanguage
+    )
+
+
+    setCode(
+      initialCode
+    )
+
+
+    const welcomeMessage = {
+
+      id:
+        `welcome-${Date.now()}`,
+
+      role:
+        'assistant',
+
+      content:
+        createWelcomeMessage()
+
+    }
+
+
+    messagesRef.current =
+      [welcomeMessage]
+
+
+    setMessages(
+      [welcomeMessage]
+    )
+
+
+    setInput(
+      initialMessage
+    )
+
+
+    setAttachedFile(
+      null
+    )
 
 
     setError('')
-    setInput('')
-    setIsThinking(false)
-    setShowContext(false)
 
-  }, [problemContext?.id, location.state?.mode])
+
+    setIsThinking(
+      false
+    )
+
+
+    setShowContext(
+      false
+    )
+
+
+    if (
+      fileInputRef.current
+    ) {
+
+      fileInputRef.current.value =
+        ''
+
+    }
+
+  }, [
+    problemContext?.id,
+    problemContext?.title,
+    initialMode,
+    initialCode,
+    initialLanguage,
+    initialMessage
+  ])
 
 
   // ==========================================================
@@ -440,24 +761,33 @@ function AICoach() {
 
   useEffect(() => {
 
-    if (location.state?.code !== undefined) {
+    if (
+      locationState.code !==
+      undefined
+    ) {
 
       setCode(
-        location.state.code || ''
+        locationState.code ||
+        ''
       )
 
     }
 
 
-    if (location.state?.language) {
+    if (
+      locationState.language
+    ) {
 
       setLanguage(
-        location.state.language
+        locationState.language
       )
 
     }
 
-  }, [location.state])
+  }, [
+    locationState.code,
+    locationState.language
+  ])
 
 
   // ==========================================================
@@ -467,213 +797,598 @@ function AICoach() {
   useEffect(() => {
 
     messagesEndRef.current?.scrollIntoView({
-      behavior: 'smooth'
+      behavior:
+        'smooth'
     })
 
-  }, [messages, isThinking])
+  }, [
+    messages,
+    isThinking
+  ])
+
+
+  // ==========================================================
+  // FILE VALIDATION
+  // ==========================================================
+
+  const validateFile =
+    (file) => {
+
+      if (!file) {
+        return 'No file selected.'
+      }
+
+
+      if (
+        file.size === 0
+      ) {
+
+        return (
+          'The selected file is empty.'
+        )
+
+      }
+
+
+      if (
+        file.size >
+        MAX_FILE_SIZE
+      ) {
+
+        return (
+          'File is too large. Maximum allowed size is 1 MB.'
+        )
+
+      }
+
+
+      const extension =
+        getFileExtension(
+          file.name
+        )
+
+
+      if (
+        !ALLOWED_EXTENSIONS.includes(
+          extension
+        )
+      ) {
+
+        return (
+          'Unsupported file format. Please upload source code or plain text files.'
+        )
+
+      }
+
+
+      return ''
+
+    }
+
+
+  // ==========================================================
+  // HANDLE FILE SELECTION
+  // ==========================================================
+
+  const handleFileChange =
+    (event) => {
+
+      const file =
+        event.target.files?.[0]
+
+
+      setError('')
+
+
+      if (!file) {
+        return
+      }
+
+
+      const validationError =
+        validateFile(
+          file
+        )
+
+
+      if (
+        validationError
+      ) {
+
+        setError(
+          validationError
+        )
+
+
+        if (
+          fileInputRef.current
+        ) {
+
+          fileInputRef.current.value =
+            ''
+
+        }
+
+
+        return
+
+      }
+
+
+      const reader =
+        new FileReader()
+
+
+      reader.onload =
+        (loadEvent) => {
+
+          const content =
+            loadEvent.target?.result
+
+
+          if (
+            typeof content !==
+            'string'
+          ) {
+
+            setError(
+              'Unable to read the selected file.'
+            )
+
+            return
+
+          }
+
+
+          setAttachedFile({
+
+            file,
+
+            name:
+              file.name,
+
+            size:
+              file.size,
+
+            type:
+              file.type ||
+              getFileExtension(
+                file.name
+              ),
+
+            content
+
+          })
+
+        }
+
+
+      reader.onerror =
+        () => {
+
+          setError(
+            'Failed to read file contents.'
+          )
+
+        }
+
+
+      reader.readAsText(
+        file
+      )
+
+    }
+
+
+  // ==========================================================
+  // REMOVE ATTACHED FILE
+  // ==========================================================
+
+  const handleRemoveFile =
+    () => {
+
+      setAttachedFile(
+        null
+      )
+
+
+      setError('')
+
+
+      if (
+        fileInputRef.current
+      ) {
+
+        fileInputRef.current.value =
+          ''
+
+      }
+
+    }
 
 
   // ==========================================================
   // SEND MESSAGE
   // ==========================================================
 
-  const handleSend = async (
-    messageOverride = null
-  ) => {
+  const handleSend =
+    async (
+      messageOverride = null
+    ) => {
 
-    const message = (
-      messageOverride !== null
-        ? messageOverride
-        : input
-    ).trim()
-
-
-    if (!message || isThinking) {
-      return
-    }
+      if (
+        isThinking
+      ) {
+        return
+      }
 
 
-    setError('')
+      const messageText =
+        (
+          messageOverride !==
+          null
+            ? messageOverride
+            : input
+        ).trim()
 
 
-    // --------------------------------------------------------
-    // USER MESSAGE
-    // --------------------------------------------------------
+      if (
+        !messageText &&
+        !attachedFile
+      ) {
 
-    const userMessage = {
-      id: `user-${Date.now()}`,
-      role: 'user',
-      content: message
-    }
+        return
 
-
-    setMessages((prev) => [
-      ...prev,
-      userMessage
-    ])
+      }
 
 
-    setInput('')
-    setIsThinking(true)
+      setError('')
 
 
-    try {
+      const currentAttachedFile =
+        attachedFile
+
+
+      let finalMessageContent =
+        messageText
+
 
       // ------------------------------------------------------
-      // CONVERSATION
+      // ADD FILE CONTENT TO THE MESSAGE
       // ------------------------------------------------------
+
+      if (
+        currentAttachedFile
+      ) {
+
+        const attachmentBlock =
+
+          `\n\n[Attached File: ${currentAttachedFile.name} ` +
+          `(${formatFileSize(currentAttachedFile.size)})]\n` +
+          '```text\n' +
+          `${currentAttachedFile.content}\n` +
+          '```'
+
+
+        finalMessageContent =
+          `${finalMessageContent}${attachmentBlock}`
+            .trim()
+
+      }
+
+
+      const userMessage = {
+
+        id:
+          `user-${Date.now()}`,
+
+        role:
+          'user',
+
+        content:
+          messageText ||
+          `Uploaded ${
+            currentAttachedFile?.name ||
+            'file'
+          }`,
+
+        file:
+          currentAttachedFile
+            ? {
+
+                name:
+                  currentAttachedFile.name,
+
+                size:
+                  currentAttachedFile.size
+
+              }
+            : null
+
+      }
+
+
+      const conversationBeforeRequest =
+        messagesRef.current.map(
+          (message) => ({
+
+            role:
+              message.role,
+
+            content:
+              message.content
+
+          })
+        )
+
 
       const conversation = [
-        ...messages,
-        userMessage
-      ].map((item) => ({
-        role: item.role,
-        content: item.content
-      }))
+
+        ...conversationBeforeRequest,
+
+        {
+
+          role:
+            'user',
+
+          content:
+            finalMessageContent
+
+        }
+
+      ]
 
 
-      // ------------------------------------------------------
-      // AI SERVICE
-      // ------------------------------------------------------
+      updateMessages(
+        (previousMessages) => [
 
-      const response = await getCoachResponse({
+          ...previousMessages,
 
-        message,
+          userMessage
 
-        mode:
-          selectedMode,
-
-        language,
-
-        code,
-
-        problem:
-          problemContext,
-
-        conversation,
-
-        thread_id:
-          threadIdRef.current
-
-      })
+        ]
+      )
 
 
-      // ------------------------------------------------------
-      // UPDATE THREAD ID
-      // ------------------------------------------------------
+      setInput('')
 
-      if (response?.thread_id) {
 
-        threadIdRef.current =
-          response.thread_id
+      setAttachedFile(
+        null
+      )
+
+
+      if (
+        fileInputRef.current
+      ) {
+
+        fileInputRef.current.value =
+          ''
 
       }
 
 
-      // ------------------------------------------------------
-      // ASSISTANT MESSAGE
-      // ------------------------------------------------------
+      setIsThinking(
+        true
+      )
 
-      const assistantMessage = {
-        id: `assistant-${Date.now()}`,
-        role: 'assistant',
-        content: response.answer
+
+      try {
+
+        const response =
+          await getCoachResponse({
+
+            message:
+              finalMessageContent,
+
+            mode:
+              selectedMode,
+
+            language,
+
+            // Keep the existing problem/code context.
+            // The uploaded file is included in the message
+            // above rather than replacing the current editor code.
+            code,
+
+            problem:
+              problemContext,
+
+            conversation,
+
+            thread_id:
+              threadIdRef.current
+
+          })
+
+
+        if (
+          response?.thread_id
+        ) {
+
+          threadIdRef.current =
+            response.thread_id
+
+        }
+
+
+        const assistantMessage = {
+
+          id:
+            `assistant-${Date.now()}`,
+
+          role:
+            'assistant',
+
+          content:
+            getResponseText(
+              response
+            )
+
+        }
+
+
+        updateMessages(
+          (previousMessages) => [
+
+            ...previousMessages,
+
+            assistantMessage
+
+          ]
+        )
+
       }
 
+      catch (err) {
 
-      setMessages((prev) => [
-        ...prev,
-        assistantMessage
-      ])
+        console.error(
+          'AI Coach error:',
+          err
+        )
+
+
+        const errorMessage =
+          err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          err?.message ||
+          'Something went wrong while getting a response. Please try again.'
+
+
+        setError(
+          errorMessage
+        )
+
+      }
+
+      finally {
+
+        setIsThinking(
+          false
+        )
+
+      }
 
     }
-
-    catch (err) {
-
-      console.error(
-        'AI Coach error:',
-        err
-      )
-
-
-      setError(
-        err?.message ||
-        'Something went wrong while getting a response. Please try again.'
-      )
-
-    }
-
-    finally {
-
-      setIsThinking(false)
-
-    }
-
-  }
 
 
   // ==========================================================
   // ENTER KEY
   // ==========================================================
 
-  const handleKeyDown = (event) => {
+  const handleKeyDown =
+    (event) => {
 
-    if (
-      event.key === 'Enter' &&
-      !event.shiftKey
-    ) {
+      if (
+        event.key ===
+          'Enter' &&
+        !event.shiftKey
+      ) {
 
-      event.preventDefault()
+        event.preventDefault()
 
-      handleSend()
+        handleSend()
+
+      }
 
     }
-
-  }
 
 
   // ==========================================================
   // CLEAR CHAT
   // ==========================================================
 
-  const handleClearChat = () => {
+  const handleClearChat =
+    () => {
 
-    // --------------------------------------------------------
-    // Clearing the visible messages should ALSO create a new
-    // LangGraph thread.
-    // --------------------------------------------------------
-
-    threadIdRef.current =
-      crypto.randomUUID()
-
-
-    setMessages([
-      {
-        id: `welcome-${Date.now()}`,
-        role: 'assistant',
-        content: problemContext
-          ? `Let’s start fresh with **${problemContext.title}**. What would you like help with?`
-          : 'Let’s start fresh. What would you like help with?'
+      if (
+        isThinking
+      ) {
+        return
       }
-    ])
 
 
-    setInput('')
-    setError('')
+      threadIdRef.current =
+        createThreadId()
 
-  }
+
+      const welcomeMessage = {
+
+        id:
+          `welcome-${Date.now()}`,
+
+        role:
+          'assistant',
+
+        content:
+          problemContext
+
+            ? `Let’s start fresh with **${problemContext.title}**. What would you like help with?`
+
+            : 'Let’s start fresh. What would you like help with?'
+
+      }
+
+
+      messagesRef.current =
+        [welcomeMessage]
+
+
+      setMessages(
+        [welcomeMessage]
+      )
+
+
+      setInput('')
+
+
+      setAttachedFile(
+        null
+      )
+
+
+      setError('')
+
+
+      setShowContext(
+        false
+      )
+
+
+      if (
+        fileInputRef.current
+      ) {
+
+        fileInputRef.current.value =
+          ''
+
+      }
+
+    }
 
 
   // ==========================================================
   // CHANGE MODE
   // ==========================================================
 
-  const handleModeChange = (mode) => {
+  const handleModeChange =
+    (mode) => {
 
-    setSelectedMode(mode)
-    setError('')
+      if (
+        isThinking
+      ) {
+        return
+      }
 
-  }
+
+      setSelectedMode(
+        mode
+      )
+
+
+      setError('')
+
+    }
 
 
   // ==========================================================
@@ -698,7 +1413,9 @@ function AICoach() {
 
               <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
 
-                <Sparkles size={17} />
+                <Sparkles
+                  size={17}
+                />
 
               </div>
 
@@ -706,11 +1423,16 @@ function AICoach() {
               <div>
 
                 <h1 className="text-xl font-bold tracking-tight text-slate-900">
+
                   AI Coach
+
                 </h1>
 
+
                 <p className="mt-0.5 text-xs text-slate-500">
+
                   Your personal DSA learning assistant
+
                 </p>
 
               </div>
@@ -731,6 +1453,7 @@ function AICoach() {
                   : 'bg-emerald-500'
               }`}
             />
+
 
             <span className="text-[11px] font-semibold text-slate-600">
 
@@ -753,13 +1476,11 @@ function AICoach() {
 
       <div className="grid grid-cols-1 xl:grid-cols-[270px_minmax(0,1fr)] gap-4">
 
-
         {/* ====================================================
             LEFT SIDEBAR
         ==================================================== */}
 
         <aside className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-
 
           {/* COACHING MODES */}
 
@@ -768,7 +1489,9 @@ function AICoach() {
             <div className="px-2 mb-3">
 
               <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+
                 Coaching Modes
+
               </p>
 
             </div>
@@ -776,91 +1499,107 @@ function AICoach() {
 
             <div className="space-y-1.5">
 
-              {coachingModes.map((mode) => {
+              {coachingModes.map(
+                (mode) => {
 
-                const Icon = mode.icon
-
-                const isActive =
-                  selectedMode === mode.id
+                  const Icon =
+                    mode.icon
 
 
-                return (
+                  const isActive =
+                    selectedMode ===
+                    mode.id
 
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() =>
-                      handleModeChange(mode.id)
-                    }
-                    className={`
-                      w-full
-                      text-left
-                      p-3
-                      rounded-xl
-                      border
-                      transition
-                      ${
-                        isActive
-                          ? 'border-blue-100 bg-blue-50/70'
-                          : 'border-transparent hover:border-slate-200 hover:bg-slate-50'
+
+                  return (
+
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() =>
+                        handleModeChange(
+                          mode.id
+                        )
                       }
-                    `}
-                  >
+                      disabled={
+                        isThinking
+                      }
+                      className={`
+                        w-full
+                        text-left
+                        p-3
+                        rounded-xl
+                        border
+                        transition
+                        ${
+                          isActive
+                            ? 'border-blue-100 bg-blue-50/70'
+                            : 'border-transparent hover:border-slate-200 hover:bg-slate-50'
+                        }
+                        disabled:opacity-60
+                        disabled:cursor-not-allowed
+                      `}
+                    >
 
-                    <div className="flex items-start gap-3">
+                      <div className="flex items-start gap-3">
 
-                      <div
-                        className={`
-                          w-8
-                          h-8
-                          rounded-lg
-                          flex
-                          items-center
-                          justify-center
-                          shrink-0
-                          ${
-                            isActive
-                              ? 'bg-blue-600 text-white'
-                              : 'bg-slate-100 text-slate-500'
-                          }
-                        `}
-                      >
-
-                        <Icon size={15} />
-
-                      </div>
-
-
-                      <div className="min-w-0">
-
-                        <p
+                        <div
                           className={`
-                            text-xs
-                            font-semibold
+                            w-8
+                            h-8
+                            rounded-lg
+                            flex
+                            items-center
+                            justify-center
+                            shrink-0
                             ${
                               isActive
-                                ? 'text-blue-700'
-                                : 'text-slate-700'
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-slate-100 text-slate-500'
                             }
                           `}
                         >
-                          {mode.label}
-                        </p>
+
+                          <Icon
+                            size={15}
+                          />
+
+                        </div>
 
 
-                        <p className="mt-0.5 text-[10px] leading-4 text-slate-500">
-                          {mode.description}
-                        </p>
+                        <div className="min-w-0">
+
+                          <p
+                            className={`
+                              text-xs
+                              font-semibold
+                              ${
+                                isActive
+                                  ? 'text-blue-700'
+                                  : 'text-slate-700'
+                              }
+                            `}
+                          >
+                            {mode.label}
+                          </p>
+
+
+                          <p className="mt-0.5 text-[10px] leading-4 text-slate-500">
+
+                            {mode.description}
+
+                          </p>
+
+                        </div>
 
                       </div>
 
-                    </div>
+                    </button>
 
-                  </button>
+                  )
 
-                )
-
-              })}
+                }
+              )}
 
             </div>
 
@@ -874,7 +1613,9 @@ function AICoach() {
             <div className="flex items-center justify-between mb-3">
 
               <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
+
                 Current Problem
+
               </p>
 
 
@@ -909,24 +1650,40 @@ function AICoach() {
                   <div className="min-w-0">
 
                     <p className="text-xs font-semibold text-slate-800 truncate">
+
                       {problemContext.title}
+
                     </p>
 
 
                     <div className="flex items-center gap-2 mt-1">
 
-                      <span className="text-[10px] text-emerald-600 font-medium">
-                        {problemContext.difficulty}
-                      </span>
+                      {problemContext.difficulty && (
+
+                        <>
+
+                          <span className="text-[10px] text-emerald-600 font-medium">
+
+                            {problemContext.difficulty}
+
+                          </span>
 
 
-                      <span className="text-slate-300">
-                        •
-                      </span>
+                          <span className="text-slate-300">
+
+                            •
+
+                          </span>
+
+                        </>
+
+                      )}
 
 
                       <span className="text-[10px] text-slate-500">
+
                         {language}
+
                       </span>
 
                     </div>
@@ -942,7 +1699,10 @@ function AICoach() {
               <div className="rounded-xl border border-dashed border-slate-200 p-3">
 
                 <p className="text-[11px] leading-4 text-slate-500">
-                  Open a problem from Practice to give your coach more context.
+
+                  Open a problem from Practice to give
+                  your coach more context.
+
                 </p>
 
               </div>
@@ -961,7 +1721,10 @@ function AICoach() {
               <button
                 type="button"
                 onClick={() =>
-                  setShowContext((prev) => !prev)
+                  setShowContext(
+                    (previous) =>
+                      !previous
+                  )
                 }
                 className="w-full flex items-center justify-between text-left"
               >
@@ -973,8 +1736,11 @@ function AICoach() {
                     className="text-slate-400"
                   />
 
+
                   <span className="text-[11px] font-semibold text-slate-600">
+
                     Code context
+
                   </span>
 
                 </div>
@@ -1003,14 +1769,19 @@ function AICoach() {
                   <div className="flex items-center justify-between mb-2">
 
                     <span className="text-[10px] text-slate-400 uppercase tracking-wider">
+
                       {language}
+
                     </span>
 
                   </div>
 
 
-                  <pre className="max-h-36 overflow-auto rounded-lg bg-slate-950 p-3 text-[10px] leading-4 text-slate-300 font-mono">
-                    {code || 'No code available.'}
+                  <pre className="max-h-36 overflow-auto rounded-lg bg-slate-950 p-3 text-[10px] leading-4 text-slate-300 font-mono whitespace-pre-wrap">
+
+                    {code ||
+                      'No code available.'}
+
                   </pre>
 
                 </div>
@@ -1030,7 +1801,6 @@ function AICoach() {
 
         <section className="h-[700px] bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden flex flex-col">
 
-
           {/* CHAT HEADER */}
 
           <div className="h-14 shrink-0 px-5 border-b border-slate-100 flex items-center justify-between">
@@ -1039,7 +1809,9 @@ function AICoach() {
 
               <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
 
-                <Bot size={16} />
+                <Bot
+                  size={16}
+                />
 
               </div>
 
@@ -1047,11 +1819,16 @@ function AICoach() {
               <div>
 
                 <p className="text-xs font-semibold text-slate-800">
+
                   DSA Coach
+
                 </p>
 
+
                 <p className="text-[10px] text-slate-400">
+
                   {currentMode.label}
+
                 </p>
 
               </div>
@@ -1062,11 +1839,16 @@ function AICoach() {
             <button
               type="button"
               onClick={handleClearChat}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-medium text-slate-500 hover:text-slate-700 hover:bg-slate-50 transition"
+              disabled={
+                isThinking
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-medium text-slate-500 hover:text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed transition"
               title="Clear conversation"
             >
 
-              <RefreshCcw size={12} />
+              <RefreshCcw
+                size={12}
+              />
 
               Clear
 
@@ -1081,127 +1863,178 @@ function AICoach() {
 
             <div className="max-w-3xl mx-auto space-y-5">
 
-              {messages.map((message) => {
+              {messages.map(
+                (message) => {
 
-                const isUser =
-                  message.role === 'user'
+                  const isUser =
+                    message.role ===
+                    'user'
 
 
-                return (
-
-                  <div
-                    key={message.id}
-                    className={`
-                      flex
-                      gap-3
-                      ${
-                        isUser
-                          ? 'justify-end'
-                          : 'justify-start'
-                      }
-                    `}
-                  >
-
-                    {!isUser && (
-
-                      <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 mt-0.5">
-
-                        <Sparkles size={13} />
-
-                      </div>
-
-                    )}
-
+                  return (
 
                     <div
+                      key={message.id}
                       className={`
-                        max-w-[78%]
+                        flex
+                        gap-3
                         ${
                           isUser
-                            ? 'order-first'
-                            : ''
+                            ? 'justify-end'
+                            : 'justify-start'
                         }
                       `}
                     >
 
+                      {!isUser && (
+
+                        <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+
+                          <Sparkles
+                            size={13}
+                          />
+
+                        </div>
+
+                      )}
+
+
                       <div
                         className={`
-                          rounded-2xl
-                          px-4
-                          py-3
+                          max-w-[78%]
                           ${
                             isUser
-                              ? 'bg-slate-50 border border-slate-200 text-white rounded-tr-md'
-                              : 'bg-slate-50 border border-slate-200 text-slate-700 rounded-tl-md'
+                              ? 'order-first'
+                              : ''
                           }
                         `}
                       >
 
-                        {/* ------------------------------------------------
-                            IMPORTANT:
-                            Markdown must NOT be wrapped inside <p>.
-                            ReactMarkdown creates its own paragraphs,
-                            code blocks, lists, headings, etc.
-                        ------------------------------------------------- */}
-
                         <div
                           className={`
-                            text-xs
-                            leading-6
+                            rounded-2xl
+                            px-4
+                            py-3
                             ${
                               isUser
-                                ? 'text-slate-100'
-                                : 'text-slate-700'
+                                ? 'bg-slate-50 border border-slate-200 text-white rounded-tr-md'
+                                : 'bg-slate-50 border border-slate-200 text-slate-700 rounded-tl-md'
                             }
                           `}
                         >
 
-                          {renderMessageContent(
-                            message.content
+                          {/* ATTACHED FILE */}
+
+                          {message.file && (
+
+                            <div
+                              className={`
+                                mb-2
+                                inline-flex
+                                items-center
+                                gap-1.5
+                                text-[11px]
+                                px-2.5
+                                py-1
+                                rounded-md
+                                ${
+                                  isUser
+                                    ? 'bg-slate-200 text-slate-700'
+                                    : 'bg-slate-200 text-slate-700'
+                                }
+                              `}
+                            >
+
+                              <Paperclip
+                                size={12}
+                              />
+
+
+                              <span className="font-medium truncate max-w-[150px]">
+
+                                {message.file.name}
+
+                              </span>
+
+
+                              <span className="opacity-75">
+
+                                (
+                                {
+                                  formatFileSize(
+                                    message.file.size
+                                  )
+                                }
+                                )
+
+                              </span>
+
+                            </div>
+
                           )}
+
+
+                          <div
+                            className={`
+                              text-xs
+                              leading-6
+                              ${
+                                isUser
+                                  ? 'text-slate-700'
+                                  : 'text-slate-700'
+                              }
+                            `}
+                          >
+
+                            {renderMessageContent(
+                              message.content
+                            )}
+
+                          </div>
 
                         </div>
 
+
+                        <p
+                          className={`
+                            mt-1.5
+                            text-[9px]
+                            text-slate-400
+                            ${
+                              isUser
+                                ? 'text-right'
+                                : 'text-left'
+                            }
+                          `}
+                        >
+
+                          {isUser
+                            ? 'You'
+                            : 'AI Coach'}
+
+                        </p>
+
                       </div>
 
 
-                      <p
-                        className={`
-                          mt-1.5
-                          text-[9px]
-                          text-slate-400
-                          ${
-                            isUser
-                              ? 'text-right'
-                              : 'text-left'
-                          }
-                        `}
-                      >
+                      {isUser && (
 
-                        {isUser
-                          ? 'You'
-                          : 'AI Coach'}
+                        <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center shrink-0 mt-0.5">
 
-                      </p>
+                          <MessageCircle
+                            size={13}
+                          />
+
+                        </div>
+
+                      )}
 
                     </div>
 
+                  )
 
-                    {isUser && (
-
-                      <div className="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center shrink-0 mt-0.5">
-
-                        <MessageCircle size={13} />
-
-                      </div>
-
-                    )}
-
-                  </div>
-
-                )
-
-              })}
+                }
+              )}
 
 
               {/* THINKING */}
@@ -1212,7 +2045,9 @@ function AICoach() {
 
                   <div className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
 
-                    <Sparkles size={13} />
+                    <Sparkles
+                      size={13}
+                    />
 
                   </div>
 
@@ -1227,7 +2062,8 @@ function AICoach() {
                       <span
                         className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce"
                         style={{
-                          animationDelay: '120ms'
+                          animationDelay:
+                            '120ms'
                         }}
                       />
 
@@ -1235,7 +2071,8 @@ function AICoach() {
                       <span
                         className="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce"
                         style={{
-                          animationDelay: '240ms'
+                          animationDelay:
+                            '240ms'
                         }}
                       />
 
@@ -1263,7 +2100,9 @@ function AICoach() {
 
 
                     <p className="text-xs text-red-600">
+
                       {error}
+
                     </p>
 
                   </div>
@@ -1273,7 +2112,9 @@ function AICoach() {
               )}
 
 
-              <div ref={messagesEndRef} />
+              <div
+                ref={messagesEndRef}
+              />
 
             </div>
 
@@ -1288,21 +2129,29 @@ function AICoach() {
 
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
 
-                {quickPrompts.map((prompt) => (
+                {quickPrompts.map(
+                  (prompt) => (
 
-                  <button
-                    key={prompt}
-                    type="button"
-                    disabled={isThinking}
-                    onClick={() =>
-                      handleSend(prompt)
-                    }
-                    className="shrink-0 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-[10px] font-medium text-slate-500 hover:border-blue-200 hover:text-blue-600 hover:bg-blue-50/40 disabled:opacity-50 transition"
-                  >
-                    {prompt}
-                  </button>
+                    <button
+                      key={prompt}
+                      type="button"
+                      disabled={
+                        isThinking
+                      }
+                      onClick={() =>
+                        handleSend(
+                          prompt
+                        )
+                      }
+                      className="shrink-0 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-[10px] font-medium text-slate-500 hover:border-blue-200 hover:text-blue-600 hover:bg-blue-50/40 disabled:opacity-50 transition"
+                    >
 
-                ))}
+                      {prompt}
+
+                    </button>
+
+                  )
+                )}
 
               </div>
 
@@ -1317,37 +2166,155 @@ function AICoach() {
 
             <div className="max-w-3xl mx-auto">
 
+              {/* HIDDEN FILE INPUT */}
+
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={
+                  handleFileChange
+                }
+                className="hidden"
+                accept={
+                  ACCEPTED_FILE_TYPES
+                }
+              />
+
+
               <div className="relative rounded-xl border border-slate-200 bg-white shadow-sm focus-within:border-blue-300 focus-within:ring-2 focus-within:ring-blue-50 transition">
+
+                {/* ATTACHED FILE PREVIEW */}
+
+                {attachedFile && (
+
+                  <div className="pt-3 px-4 flex items-center">
+
+                    <div className="inline-flex items-center gap-2 bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-700 max-w-full">
+
+                      <Paperclip
+                        size={13}
+                        className="text-slate-500 shrink-0"
+                      />
+
+
+                      <span
+                        className="font-medium truncate max-w-[180px]"
+                        title={
+                          attachedFile.name
+                        }
+                      >
+
+                        {attachedFile.name}
+
+                      </span>
+
+
+                      <span className="text-[10px] text-slate-400 shrink-0">
+
+                        (
+                        {
+                          formatFileSize(
+                            attachedFile.size
+                          )
+                        }
+                        )
+
+                      </span>
+
+
+                      <button
+                        type="button"
+                        onClick={
+                          handleRemoveFile
+                        }
+                        className="ml-1 text-slate-400 hover:text-red-500 p-0.5 rounded transition"
+                        title="Remove attachment"
+                      >
+
+                        <X
+                          size={13}
+                        />
+
+                      </button>
+
+                    </div>
+
+                  </div>
+
+                )}
+
+
+                {/* TEXTAREA */}
 
                 <textarea
                   value={input}
                   onChange={(event) =>
-                    setInput(event.target.value)
+                    setInput(
+                      event.target.value
+                    )
                   }
-                  onKeyDown={handleKeyDown}
+                  onKeyDown={
+                    handleKeyDown
+                  }
                   placeholder="Ask your coach anything..."
                   rows={2}
-                  disabled={isThinking}
-                  className="w-full resize-none bg-white px-4 py-3 pr-14 text-xs text-slate-700 placeholder:text-slate-400 outline-none disabled:bg-white"
+                  disabled={
+                    isThinking
+                  }
+                  className="w-full resize-none bg-white px-4 py-3 pr-24 text-xs text-slate-700 placeholder:text-slate-400 outline-none disabled:bg-white"
                 />
 
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleSend()
-                  }
-                  disabled={
-                    !input.trim() ||
-                    isThinking
-                  }
-                  className="absolute right-3 bottom-3 w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-500 disabled:bg-slate-200 disabled:text-slate-400 transition"
-                  title="Send message"
-                >
+                {/* ACTION BUTTONS */}
 
-                  <Send size={14} />
+                <div className="absolute right-3 bottom-3 flex items-center gap-1.5">
 
-                </button>
+                  {/* ATTACH */}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      fileInputRef.current?.click()
+                    }
+                    disabled={
+                      isThinking
+                    }
+                    className="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center hover:bg-slate-200 hover:text-slate-700 disabled:opacity-50 transition"
+                    title="Attach code or text file"
+                  >
+
+                    <Paperclip
+                      size={15}
+                    />
+
+                  </button>
+
+
+                  {/* SEND */}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSend()
+                    }
+                    disabled={
+                      (
+                        !input.trim() &&
+                        !attachedFile
+                      ) ||
+                      isThinking
+                    }
+                    className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center hover:bg-blue-500 disabled:bg-slate-200 disabled:text-slate-400 transition"
+                    title="Send message"
+                  >
+
+                    <Send
+                      size={14}
+                    />
+
+                  </button>
+
+                </div>
 
               </div>
 
@@ -1355,7 +2322,10 @@ function AICoach() {
               <div className="flex items-center justify-between mt-2 px-1">
 
                 <p className="text-[9px] text-slate-400">
-                  AI Coach can make mistakes. Use it as a learning assistant.
+
+                  AI Coach can make mistakes.
+                  Use it as a learning assistant.
+
                 </p>
 
 

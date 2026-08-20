@@ -184,6 +184,89 @@ Content:
 
     return "\n".join(context_parts)
 
+# ============================================================
+# NORMALIZE LLM CONTENT
+# ============================================================
+
+def normalize_llm_content(content) -> str:
+    """
+    Convert LangChain/Gemini response content into a plain string.
+
+    Gemini may return:
+        "plain string"
+
+    or:
+        [
+            {"type": "text", "text": "..."}
+        ]
+
+    or:
+        [
+            {"type": "text", "text": "..."},
+            ...
+        ]
+
+    Existing mock responses already return a normal string,
+    so this does not change their behavior.
+    """
+
+    if content is None:
+        return ""
+
+    # --------------------------------------------------------
+    # Already a normal string
+    # --------------------------------------------------------
+
+    if isinstance(content, str):
+        return content.strip()
+
+    # --------------------------------------------------------
+    # Gemini/LangChain structured content
+    # --------------------------------------------------------
+
+    if isinstance(content, list):
+
+        text_parts = []
+
+        for item in content:
+
+            # Example:
+            # {"type": "text", "text": "..."}
+            if isinstance(item, dict):
+
+                text = item.get("text")
+
+                if text:
+                    text_parts.append(
+                        str(text)
+                    )
+
+                continue
+
+            # ------------------------------------------------
+            # Fallback for content blocks represented as objects
+            # ------------------------------------------------
+
+            text = getattr(
+                item,
+                "text",
+                None
+            )
+
+            if text:
+                text_parts.append(
+                    str(text)
+                )
+
+        return "\n".join(
+            text_parts
+        ).strip()
+
+    # --------------------------------------------------------
+    # Fallback
+    # --------------------------------------------------------
+
+    return str(content).strip()
 
 
 # ============================================================
@@ -196,14 +279,17 @@ def generate_answer(
     language: str = "java",
 ) -> str:
 
-
     print("\n========== RETRIEVED CONTEXT ==========")
 
-    context = build_context(documents)
+    context = build_context(
+        documents
+    )
 
     print(context)
 
-    print("========== END RETRIEVED CONTEXT ==========\n")
+    print(
+        "========== END RETRIEVED CONTEXT ==========\n"
+    )
 
     # --------------------------------------------------------
     # USER PROMPT
@@ -213,12 +299,15 @@ def generate_answer(
 Answer the student's DSA question.
 
 Student Question:
+
 {query}
 
 Programming Language:
+
 {language}
 
 Retrieved Knowledge:
+
 {context}
 
 IMPORTANT:
@@ -246,11 +335,12 @@ Do NOT mention:
 - Gemini
 - internal systems
 
-Simply answer the student's question as a DSA tutor
+Simply answer the student's question as a DSA tutor.
 
 Answer the question directly.
 
 For explanation requests:
+
 - Start with the definition.
 - Explain the concept clearly.
 - Give an intuitive explanation.
@@ -259,6 +349,7 @@ For explanation requests:
 - Explain time and space complexity when relevant.
 
 For algorithm questions:
+
 - Explain the idea.
 - Explain the steps.
 - Explain why it works.
@@ -266,16 +357,19 @@ For algorithm questions:
 - Give Java code when appropriate.
 
 For comparison questions:
+
 - Explain both concepts.
 - Clearly compare them.
 - Use a table when useful.
 
 For follow-up questions:
+
 - Use the conversation provided in the query.
 - Resolve references such as "it", "its", "this",
   "that", and "the above approach".
 
 If the user asks for code:
+
 - Use the requested programming language.
 - Provide complete working code.
 - Explain the important parts briefly.
@@ -285,6 +379,7 @@ OUTPUT FORMAT:
 Return clean standard Markdown.
 
 Use:
+
 - **bold**
 - `inline code`
 - fenced code blocks
@@ -326,7 +421,9 @@ Do not duplicate Markdown characters.
     )
 
     # --------------------------------------------------------
-    # RETURN ANSWER
+    # NORMALIZE RESPONSE
     # --------------------------------------------------------
 
-    return response.content
+    return normalize_llm_content(
+        response.content
+    )

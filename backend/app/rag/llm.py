@@ -8,18 +8,78 @@ load_dotenv()
 
 MODEL_NAME = "gemini-3.6-flash"
 
+def extract_prompt_value(
+    prompt_text: str,
+    labels: list[str],
+) -> str:
+    """
+    Extract text following the first matching label.
+
+    Stops at known sections so the mock evaluator does not
+    accidentally consume the rest of the full prompt.
+    """
+
+    for label in labels:
+
+        start = prompt_text.find(label)
+
+        if start == -1:
+            continue
+
+        value = prompt_text[
+            start + len(label):
+        ].strip()
+
+        stop_markers = [
+            "\nEvaluate the answer",
+            "\nReturn clean Markdown",
+            "\nDo not provide",
+            "\nInteraction mode:",
+            "\nProgramming language:",
+            "\nProblem context:",
+            "\nUser code:",
+            "\nPrevious conversation:",
+            "\nUse the retrieved",
+            "\nRetrieved Knowledge:",
+        ]
+
+        positions = []
+
+        for marker in stop_markers:
+
+            position = value.find(marker)
+
+            if position != -1:
+                positions.append(position)
+
+        if positions:
+            value = value[
+                :min(positions)
+            ]
+
+        return value.strip()
+
+    return ""
+
 class MockLLM:
 
     def invoke(self, prompt):
 
-        prompt_text = str(prompt).lower()
+        prompt_text = str(prompt)
 
-        if "hint agent" in prompt_text:
+        prompt_lower = prompt_text.lower()
+
+        # ====================================================
+        # HINT AGENT
+        # ====================================================
+
+        if "hint agent" in prompt_lower:
+
             answer = """
-            Here is a hint for the problem:
+            ### Hint
 
             Think about what information you need to remember while
-            scanning through the array.
+            scanning through the input.
 
             Ask yourself whether you can avoid checking every possible pair.
 
@@ -27,19 +87,146 @@ class MockLLM:
             check whether the value you need has already appeared.
             """
 
-        elif "code agent" in prompt_text:
+            return MockResponse(answer)
+
+        # ====================================================
+        # CODE AGENT
+        # ====================================================
+
+        if "code agent" in prompt_lower:
+
             answer = """
+            ### Code Review
+
             Let's analyze your code.
 
             First, trace the code with a small example and identify the
-            first point where the actual behavior differs from what you
-            expect.
+            first point where the actual behavior differs from what you expect.
 
             Also check the time and space complexity of your approach.
             """
-        elif "interview agent" in prompt_text:
+
+            return MockResponse(answer)
+
+        # ====================================================
+        # INTERVIEW ANSWER EVALUATION
+        # ====================================================
+    
+        if (
+            "candidate's answer:" in prompt_lower
+            or "candidate answer:" in prompt_lower
+            or "evaluate the answer" in prompt_lower
+        ):
+
+            question = extract_prompt_value(
+                prompt_text,
+                [
+                    "Interview question:",
+                    "Interview Question:",
+                ],
+            )
+
+            candidate_answer = extract_prompt_value(
+                prompt_text,
+                [
+                    "Candidate's answer:",
+                    "Candidate Answer:",
+                ],
+            )
+
+            if not question:
+                question = "the interview question"
+
+            if not candidate_answer:
+                candidate_answer = "No answer provided."
+
+            answer_length = len(
+                candidate_answer.strip().split()
+            )
+
+            if answer_length < 5:
+
+                evaluation = "Partially correct"
+                strengths = (
+                    "You attempted the question, but the answer "
+                    "needs more explanation."
+                )
+                missing = (
+                    "The answer is too brief to demonstrate a "
+                    "complete understanding."
+                )
+                improvement = (
+                    "Define the concept clearly, explain the main "
+                    "points, and give a simple example."
+                )
+                score = 4
+
+            elif answer_length < 20:
+
+                evaluation = "Partially correct"
+                strengths = (
+                    "You identified part of the idea and started "
+                    "answering the question directly."
+                )
+                missing = (
+                    "More detail and a concrete example would make "
+                    "the answer stronger."
+                )
+                improvement = (
+                    "Structure the answer as: definition → key idea "
+                    "→ example → complexity or practical use."
+                )
+                score = 6
+
+            else:
+
+                evaluation = "Good"
+                strengths = (
+                    "Your answer provides a reasonable explanation "
+                    "and addresses the question directly."
+                )
+                missing = (
+                    "For a stronger interview answer, add a concise "
+                    "example and mention any important trade-offs."
+                )
+                improvement = (
+                    "Give the answer in a structured way and finish "
+                    "with a practical example or interview takeaway."
+                )
+                score = 8
+
+            answer = f"""
+            ### Evaluation
+
+            **{evaluation}**
+
+            ### What You Did Well
+
+            {strengths}
+
+            ### What Is Missing
+
+            {missing}
+
+            ### How to Improve
+
+            {improvement}
+
+            ### Interview Score
+
+            **{score}/10**
+            """.strip()
+
+            return MockResponse(answer)
+
+        # ====================================================
+        # GENERIC INTERVIEW AGENT
+        # ====================================================
+
+        if "interview agent" in prompt_lower:
+
             answer = """
-            Interview Question:
+            ### Interview Question
 
             Explain the difference between an ArrayList and a LinkedList
             in Java.
@@ -47,21 +234,37 @@ class MockLLM:
             Answer the question as if you were in a technical interview.
             """
 
-        elif "mcq agent" in prompt_text:
+            return MockResponse(answer)
+
+        # ====================================================
+        # MCQ AGENT
+        # ====================================================
+
+        if "mcq agent" in prompt_lower:
+
             answer = """
+            ### MCQ
+
             Which data structure provides average O(1) lookup time?
 
-            A. ArrayList
-            B. LinkedList
-            C. HashMap
+            A. ArrayList  
+            B. LinkedList  
+            C. HashMap  
             D. Stack
 
             Choose one option and explain your reasoning.
             """
 
-        elif "roadmap agent" in prompt_text:
+            return MockResponse(answer)
+
+        # ====================================================
+        # ROADMAP AGENT
+        # ====================================================
+
+        if "roadmap agent" in prompt_lower:
+
             answer = """
-            A good DSA learning sequence is:
+            ### DSA Learning Sequence
 
             1. Arrays
             2. Strings
@@ -77,15 +280,21 @@ class MockLLM:
             Focus on patterns rather than memorizing individual solutions.
             """
 
-        else:
-            answer = """
-            This is a mock AI response.
+            return MockResponse(answer)
 
-            Start by identifying:
-            1. What the problem is asking.
-            2. What information you need to maintain.
-            3. Which data structure or algorithm can make the operation efficient.
-            """
+        # ====================================================
+        # DEFAULT
+        # ====================================================
+
+        answer = """
+        This is a mock AI response.
+
+        Start by identifying:
+
+        1. What the problem is asking.
+        2. What information you need to maintain.
+        3. Which data structure or algorithm can make the operation efficient.
+        """
 
         return MockResponse(answer)
 

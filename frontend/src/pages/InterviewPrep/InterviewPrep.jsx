@@ -4,6 +4,8 @@ import {
   useState
 } from 'react'
 
+import ReactMarkdown from 'react-markdown'
+
 import {
   ArrowRight,
   Award,
@@ -18,7 +20,6 @@ import {
   Database,
   FileText,
   Flame,
-  Lightbulb,
   MessageCircle,
   Play,
   RotateCcw,
@@ -35,7 +36,8 @@ import {
   getInterviewCategories,
   getInterviewQuestions,
   getInterviewStats,
-  getMockInterviewQuestions
+  getMockInterviewQuestions,
+  evaluateInterviewAnswer
 } from '../../services/interviewPrepService'
 
 
@@ -86,6 +88,295 @@ const difficultyStyles = {
 
 
 // ============================================================
+// CLEAN INTERVIEW FEEDBACK
+// ============================================================
+
+function cleanInterviewFeedback(content) {
+
+  if (!content) {
+    return ''
+  }
+
+  let cleaned =
+    String(content)
+      .replace(/\r\n/g, '\n')
+      .trim()
+
+  // Remove opening markdown fence.
+  cleaned = cleaned.replace(
+    /^```(?:markdown|md)?\s*/i,
+    ''
+  )
+
+  // Remove closing markdown fence.
+  cleaned = cleaned.replace(
+    /\s*```\s*$/i,
+    ''
+  )
+
+  // Remove standalone fence lines.
+  cleaned = cleaned.replace(
+    /^\s*```\s*$/gm,
+    ''
+  )
+
+  // Remove accidental indentation that would
+  // cause Markdown to treat the whole response
+  // as a code block.
+  const lines =
+    cleaned
+      .split('\n')
+      .map((line) =>
+        line.replace(/^\s{4}/, '')
+      )
+
+  cleaned = lines.join('\n')
+
+  return cleaned.trim()
+}
+
+
+// ============================================================
+// EXTRACT INTERVIEW SCORE
+// ============================================================
+
+function getInterviewScore(feedback) {
+
+  if (!feedback) {
+    return null
+  }
+
+  const match =
+    String(feedback).match(
+      /(\d+(?:\.\d+)?)\s*\/\s*10/
+    )
+
+  if (!match) {
+    return null
+  }
+
+  const score =
+    Number(match[1])
+
+  if (
+    Number.isNaN(score) ||
+    score < 0 ||
+    score > 10
+  ) {
+    return null
+  }
+
+  return score
+}
+
+
+// ============================================================
+// FEEDBACK COMPONENT
+// ============================================================
+
+function InterviewFeedback({ content }) {
+
+  if (!content) {
+    return null
+  }
+
+  return (
+
+    <div className="mt-4 rounded-xl border border-slate-200 bg-white overflow-hidden">
+
+      {/* ======================================================
+          HEADER
+      ====================================================== */}
+
+      <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-100 bg-slate-50">
+
+        <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+
+          <Sparkles size={14} />
+
+        </div>
+
+
+        <div>
+
+          <p className="text-[11px] font-semibold text-slate-800">
+            Interviewer Feedback
+          </p>
+
+          <p className="text-[9px] text-slate-400">
+            Feedback on your answer
+          </p>
+
+        </div>
+
+      </div>
+
+
+      {/* ======================================================
+          CONTENT
+      ====================================================== */}
+
+      <div className="px-4 py-4 bg-white">
+
+        <ReactMarkdown
+          components={{
+
+            h1: ({ children }) => (
+              <h1 className="mt-4 first:mt-0 mb-2 text-[12px] font-semibold text-slate-800">
+                {children}
+              </h1>
+            ),
+
+            h2: ({ children }) => (
+              <h2 className="mt-4 first:mt-0 mb-2 text-[12px] font-semibold text-slate-800">
+                {children}
+              </h2>
+            ),
+
+            h3: ({ children }) => (
+              <h3 className="mt-4 first:mt-0 mb-2 text-[11px] font-semibold text-slate-800">
+                {children}
+              </h3>
+            ),
+
+            p: ({ children }) => (
+              <p className="mb-3 last:mb-0 text-[11px] leading-5 text-slate-600">
+                {children}
+              </p>
+            ),
+
+            strong: ({ children }) => (
+              <strong className="font-semibold text-slate-800">
+                {children}
+              </strong>
+            ),
+
+            em: ({ children }) => (
+              <em className="text-slate-600">
+                {children}
+              </em>
+            ),
+
+            ul: ({ children }) => (
+              <ul className="mb-3 ml-4 list-disc space-y-1 text-[11px] leading-5 text-slate-600">
+                {children}
+              </ul>
+            ),
+
+            ol: ({ children }) => (
+              <ol className="mb-3 ml-4 list-decimal space-y-1 text-[11px] leading-5 text-slate-600">
+                {children}
+              </ol>
+            ),
+
+            li: ({ children }) => (
+              <li className="leading-5">
+                {children}
+              </li>
+            ),
+
+            code: ({ children }) => (
+              <code className="rounded bg-slate-100 px-1 py-0.5 text-[10px] font-mono text-slate-700">
+                {children}
+              </code>
+            ),
+
+            pre: ({ children }) => (
+              <pre className="my-3 overflow-x-auto rounded-lg border border-slate-200 bg-slate-50 p-3 text-[10px] leading-5 text-slate-700">
+                {children}
+              </pre>
+            ),
+
+            blockquote: ({ children }) => (
+              <blockquote className="my-3 border-l-2 border-blue-200 pl-3 text-[11px] leading-5 text-slate-500">
+                {children}
+              </blockquote>
+            )
+
+          }}
+        >
+          {cleanInterviewFeedback(content)}
+        </ReactMarkdown>
+
+      </div>
+
+    </div>
+
+  )
+}
+
+function updateInterviewStreak(currentStreak) {
+
+  const today =
+    new Date().toISOString().split('T')[0]
+
+  const lastPracticeDate =
+    localStorage.getItem(
+      'dsaCoachInterviewLastPracticeDate'
+    )
+
+  // First interview practice
+  if (!lastPracticeDate) {
+
+    localStorage.setItem(
+      'dsaCoachInterviewLastPracticeDate',
+      today
+    )
+
+    localStorage.setItem(
+      'dsaCoachInterviewStreak',
+      '1'
+    )
+
+    return 1
+  }
+
+  // Already practiced today
+  if (lastPracticeDate === today) {
+    return currentStreak || 1
+  }
+
+  const lastDate =
+    new Date(
+      `${lastPracticeDate}T00:00:00`
+    )
+
+  const todayDate =
+    new Date(
+      `${today}T00:00:00`
+    )
+
+  const differenceInDays =
+    Math.round(
+      (
+        todayDate - lastDate
+      ) /
+      (1000 * 60 * 60 * 24)
+    )
+
+  let newStreak
+
+  if (differenceInDays === 1) {
+    newStreak =
+      (currentStreak || 0) + 1
+  } else {
+    newStreak = 1
+  }
+
+  localStorage.setItem(
+    'dsaCoachInterviewLastPracticeDate',
+    today
+  )
+
+  localStorage.setItem(
+    'dsaCoachInterviewStreak',
+    String(newStreak)
+  )
+
+  return newStreak
+}
+
+// ============================================================
 // COMPONENT
 // ============================================================
 
@@ -106,6 +397,112 @@ function InterviewPrep() {
 
   const [isLoading, setIsLoading] =
     useState(true)
+
+
+  // ==========================================================
+  // MOCK INTERVIEW COUNT
+  // ==========================================================
+
+  const [mockInterviewCount, setMockInterviewCount] =
+    useState(() => {
+
+      try {
+
+        return Number(
+          localStorage.getItem(
+            'dsaCoachMockInterviewCount'
+          ) || 0
+        )
+
+      } catch {
+
+        return 0
+
+      }
+
+    })
+
+
+  // ==========================================================
+  // INTERVIEW ACCURACY
+  // ==========================================================
+
+  const [interviewAccuracy, setInterviewAccuracy] =
+    useState(() => {
+
+      try {
+
+        return Number(
+          localStorage.getItem(
+            'dsaCoachInterviewAccuracy'
+          ) || 0
+        )
+
+      } catch {
+
+        return 0
+
+      }
+
+    })
+
+
+  const [interviewScoreTotal, setInterviewScoreTotal] =
+    useState(() => {
+
+      try {
+
+        return Number(
+          localStorage.getItem(
+            'dsaCoachInterviewScoreTotal'
+          ) || 0
+        )
+
+      } catch {
+
+        return 0
+
+      }
+
+    })
+
+
+  const [interviewScoreCount, setInterviewScoreCount] =
+    useState(() => {
+
+      try {
+
+        return Number(
+          localStorage.getItem(
+            'dsaCoachInterviewScoreCount'
+          ) || 0
+        )
+
+      } catch {
+
+        return 0
+
+      }
+
+    })
+
+
+  // ==========================================================
+  // INTERVIEW STREAK
+  // ==========================================================
+
+  const [interviewStreak, setInterviewStreak] =
+    useState(() => {
+      try {
+        return Number(
+          localStorage.getItem(
+            'dsaCoachInterviewStreak'
+          ) || 0
+        )
+      } catch {
+        return 0
+      }
+    })
 
 
   // ==========================================================
@@ -182,6 +579,12 @@ function InterviewPrep() {
   const [mockAnswer, setMockAnswer] =
     useState('')
 
+  const [mockFeedback, setMockFeedback] =
+    useState('')
+
+  const [isEvaluatingAnswer, setIsEvaluatingAnswer] =
+    useState(false)
+
   const [mockRole, setMockRole] =
     useState('Software Developer')
 
@@ -200,65 +603,65 @@ function InterviewPrep() {
 
     let mounted = true
 
+    const loadInterviewData =
+      async () => {
 
-    const loadInterviewData = async () => {
+        try {
 
-      try {
+          const [
+            categoryData,
+            questionData,
+            statsData
+          ] = await Promise.all([
 
-        const [
-          categoryData,
-          questionData,
-          statsData
-        ] = await Promise.all([
+            getInterviewCategories(),
 
-          getInterviewCategories(),
+            getInterviewQuestions(),
 
-          getInterviewQuestions(),
+            getInterviewStats()
 
-          getInterviewStats()
-
-        ])
-
-
-        if (!mounted) {
-          return
-        }
+          ])
 
 
-        setCategories(
-          Array.isArray(categoryData)
-            ? categoryData
-            : []
-        )
+          if (!mounted) {
+            return
+          }
 
 
-        setQuestions(
-          Array.isArray(questionData)
-            ? questionData
-            : []
-        )
+          setCategories(
+            Array.isArray(categoryData)
+              ? categoryData
+              : []
+          )
 
 
-        setStats(
-          statsData || {}
-        )
+          setQuestions(
+            Array.isArray(questionData)
+              ? questionData
+              : []
+          )
 
-      } catch (error) {
 
-        console.error(
-          'Interview Prep loading error:',
-          error
-        )
+          setStats(
+            statsData || {}
+          )
 
-      } finally {
+        } catch (error) {
 
-        if (mounted) {
-          setIsLoading(false)
+          console.error(
+            'Interview Prep loading error:',
+            error
+          )
+
+        } finally {
+
+          if (mounted) {
+            setIsLoading(false)
+          }
+
         }
 
       }
-
-    }
 
 
     loadInterviewData()
@@ -374,7 +777,6 @@ function InterviewPrep() {
 
         }
 
-
         return [
           ...previous,
           id
@@ -396,7 +798,6 @@ function InterviewPrep() {
       if (!questions.length) {
         return 0
       }
-
 
       return Math.min(
         100,
@@ -466,10 +867,13 @@ function InterviewPrep() {
 
         setMockAnswer('')
 
+        setMockFeedback('')
+
+        setIsEvaluatingAnswer(false)
+
         setMockFinished(false)
 
         setMockStarted(true)
-
 
       } catch (error) {
 
@@ -491,9 +895,13 @@ function InterviewPrep() {
   // SUBMIT MOCK ANSWER
   // ==========================================================
 
-  const submitMockAnswer = () => {
+  const submitMockAnswer = async () => {
 
-    if (!mockAnswer.trim()) {
+    if (
+      !mockAnswer.trim() ||
+      isEvaluatingAnswer ||
+      mockFeedback
+    ) {
       return
     }
 
@@ -507,6 +915,10 @@ function InterviewPrep() {
     }
 
 
+    const answerText =
+      mockAnswer.trim()
+
+
     const answer = {
 
       questionId:
@@ -516,7 +928,7 @@ function InterviewPrep() {
         currentQuestion.question,
 
       answer:
-        mockAnswer.trim()
+        answerText
 
     }
 
@@ -529,7 +941,174 @@ function InterviewPrep() {
     )
 
 
+    setIsEvaluatingAnswer(true)
+
+    setMockFeedback('')
+
+
+    try {
+
+      const conversation = [
+
+        {
+          role: 'user',
+          content:
+            `Interview Question: ${currentQuestion.question}`
+        },
+
+        {
+          role: 'user',
+          content:
+            `Candidate Answer: ${answerText}`
+        }
+
+      ]
+
+
+      const evaluation =
+        await evaluateInterviewAnswer({
+
+          question:
+            currentQuestion.question,
+
+          answer:
+            answerText,
+
+          role:
+            mockRole,
+
+          category:
+            currentQuestion.category,
+
+          topic:
+            currentQuestion.topic,
+
+          difficulty:
+            currentQuestion.difficulty,
+
+          conversation,
+
+          threadId: null
+
+        })
+
+
+      const cleanedFeedback =
+        cleanInterviewFeedback(
+          evaluation?.answer || ''
+        )
+
+
+      setMockFeedback(
+        cleanedFeedback
+      )
+
+      const newStreak =
+        updateInterviewStreak(
+          interviewStreak
+        )
+
+      setInterviewStreak(
+        newStreak
+      )
+
+
+      // ======================================================
+      // UPDATE ACCURACY
+      // ======================================================
+
+      const score =
+        getInterviewScore(
+          cleanedFeedback
+        )
+
+
+      if (score !== null) {
+
+        const newScoreTotal =
+          interviewScoreTotal + score
+
+
+        const newScoreCount =
+          interviewScoreCount + 1
+
+
+        const newAccuracy =
+          Math.round(
+            (
+              newScoreTotal /
+              (newScoreCount * 10)
+            ) * 100
+          )
+
+
+        setInterviewScoreTotal(
+          newScoreTotal
+        )
+
+
+        setInterviewScoreCount(
+          newScoreCount
+        )
+
+
+        setInterviewAccuracy(
+          newAccuracy
+        )
+
+
+        localStorage.setItem(
+          'dsaCoachInterviewScoreTotal',
+          String(newScoreTotal)
+        )
+
+
+        localStorage.setItem(
+          'dsaCoachInterviewScoreCount',
+          String(newScoreCount)
+        )
+
+
+        localStorage.setItem(
+          'dsaCoachInterviewAccuracy',
+          String(newAccuracy)
+        )
+
+      }
+
+    } catch (error) {
+
+      console.error(
+        'Interview answer evaluation error:',
+        error
+      )
+
+
+      setMockFeedback(
+        error?.message ||
+        'Unable to evaluate the answer.'
+      )
+
+    } finally {
+
+      setIsEvaluatingAnswer(false)
+
+    }
+
+  }
+
+
+  // ==========================================================
+  // NEXT MOCK QUESTION
+  // ==========================================================
+
+  const goToNextMockQuestion = () => {
+
+    setMockFeedback('')
+
     setMockAnswer('')
+
+    setIsEvaluatingAnswer(false)
 
 
     if (
@@ -542,27 +1121,27 @@ function InterviewPrep() {
           previous + 1
       )
 
-    } else {
-
-      setMockFinished(true)
-
-
-      const currentCount =
-        Number(
-          localStorage.getItem(
-            'dsaCoachMockInterviewCount'
-          ) || 0
-        )
-
-
-      localStorage.setItem(
-        'dsaCoachMockInterviewCount',
-        String(
-          currentCount + 1
-        )
-      )
+      return
 
     }
+
+
+    const nextCount =
+      mockInterviewCount + 1
+
+
+    localStorage.setItem(
+      'dsaCoachMockInterviewCount',
+      String(nextCount)
+    )
+
+
+    setMockInterviewCount(
+      nextCount
+    )
+
+
+    setMockFinished(true)
 
   }
 
@@ -585,6 +1164,10 @@ function InterviewPrep() {
 
     setMockAnswer('')
 
+    setMockFeedback('')
+
+    setIsEvaluatingAnswer(false)
+
     setMockIndex(0)
 
   }
@@ -604,6 +1187,7 @@ function InterviewPrep() {
 
           <div className="h-20 rounded-2xl bg-slate-100" />
 
+
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
 
             {[
@@ -621,6 +1205,7 @@ function InterviewPrep() {
             ))}
 
           </div>
+
 
           <div className="h-72 rounded-2xl bg-slate-100" />
 
@@ -655,9 +1240,7 @@ function InterviewPrep() {
 
               <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
 
-                <BriefcaseBusiness
-                  size={17}
-                />
+                <BriefcaseBusiness size={17} />
 
               </div>
 
@@ -665,16 +1248,12 @@ function InterviewPrep() {
               <div>
 
                 <h1 className="text-xl font-bold tracking-tight text-slate-900">
-
                   Interview Prep
-
                 </h1>
 
 
                 <p className="mt-0.5 text-xs text-slate-500">
-
                   Prepare for technical, DSA, SQL, and behavioral interviews.
-
                 </p>
 
               </div>
@@ -726,16 +1305,12 @@ function InterviewPrep() {
 
 
             <h2 className="mt-3 text-2xl font-bold tracking-tight text-slate-900">
-
               Practice the questions recruiters actually ask.
-
             </h2>
 
 
             <p className="mt-2 max-w-2xl text-xs leading-5 text-slate-500">
-
               Build confidence across DSA, technical interviews, SQL, DBMS, CS fundamentals, and HR questions.
-
             </p>
 
 
@@ -784,16 +1359,11 @@ function InterviewPrep() {
               <div>
 
                 <p className="text-[10px] uppercase tracking-[0.12em] font-semibold text-slate-400">
-
                   Interview Progress
-
                 </p>
 
-
                 <p className="mt-1 text-2xl font-bold text-slate-900">
-
                   {completionPercentage}%
-
                 </p>
 
               </div>
@@ -849,20 +1419,14 @@ function InterviewPrep() {
         <StatCard
           icon={Target}
           label="Questions Practiced"
-          value={
-            stats?.questionsPracticed ??
-            completedQuestions.length
-          }
+          value={completedQuestions.length}
         />
 
 
         <StatCard
           icon={Check}
           label="Accuracy"
-          value={
-            stats?.accuracy ??
-            0
-          }
+          value={interviewAccuracy}
           suffix="%"
         />
 
@@ -870,21 +1434,19 @@ function InterviewPrep() {
         <StatCard
           icon={Flame}
           label="Current Streak"
-          value={
-            stats?.streak ??
-            0
+          value={interviewStreak}
+          suffix={
+            interviewStreak === 1
+              ? ' day'
+              : ' days'
           }
-          suffix=" days"
         />
 
 
         <StatCard
           icon={Award}
           label="Mock Interviews"
-          value={
-            stats?.mockInterviews ??
-            0
-          }
+          value={mockInterviewCount}
         />
 
       </div>
@@ -899,16 +1461,12 @@ function InterviewPrep() {
         <div className="mb-3">
 
           <h2 className="text-sm font-bold text-slate-800">
-
             Practice by Category
-
           </h2>
 
 
           <p className="mt-0.5 text-[10px] text-slate-400">
-
             Focus on the areas most likely to appear in placements.
-
           </p>
 
         </div>
@@ -955,11 +1513,13 @@ function InterviewPrep() {
 
                   <div className="flex items-start gap-3">
 
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                      active
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-100 text-slate-500'
-                    }`}>
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        active
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
 
                       <Icon size={16} />
 
@@ -970,14 +1530,14 @@ function InterviewPrep() {
 
                       <div className="flex items-center justify-between gap-2">
 
-                        <p className={`text-xs font-semibold ${
-                          active
-                            ? 'text-blue-700'
-                            : 'text-slate-800'
-                        }`}>
-
+                        <p
+                          className={`text-xs font-semibold ${
+                            active
+                              ? 'text-blue-700'
+                              : 'text-slate-800'
+                          }`}
+                        >
                           {category.name}
-
                         </p>
 
 
@@ -990,17 +1550,13 @@ function InterviewPrep() {
 
 
                       <p className="mt-1 text-[10px] leading-4 text-slate-500">
-
                         {category.description}
-
                       </p>
 
 
                       <p className="mt-2 text-[9px] font-medium text-slate-400">
-
                         {category.questionCount}
                         {' '}practice questions
-
                       </p>
 
                     </div>
@@ -1030,16 +1586,12 @@ function InterviewPrep() {
           <div>
 
             <h2 className="text-sm font-bold text-slate-800">
-
               Interview Question Bank
-
             </h2>
 
 
             <p className="mt-0.5 text-[10px] text-slate-400">
-
               Expand a question to review the answer and key points.
-
             </p>
 
           </div>
@@ -1112,16 +1664,12 @@ function InterviewPrep() {
 
 
               <p className="mt-3 text-xs font-semibold text-slate-700">
-
                 No questions found
-
               </p>
 
 
               <p className="mt-1 text-[10px] text-slate-400">
-
                 Try changing your search or filters.
-
               </p>
 
 
@@ -1136,9 +1684,7 @@ function InterviewPrep() {
                 }}
                 className="mt-4 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[10px] font-semibold"
               >
-
                 Clear Filters
-
               </button>
 
             </div>
@@ -1208,9 +1754,7 @@ function InterviewPrep() {
                         <div className="flex flex-wrap items-center gap-2">
 
                           <span className="text-[9px] font-semibold uppercase tracking-wider text-blue-600">
-
                             {question.category}
-
                           </span>
 
 
@@ -1220,9 +1764,7 @@ function InterviewPrep() {
 
 
                           <span className="text-[9px] text-slate-400">
-
                             {question.topic}
-
                           </span>
 
                         </div>
@@ -1259,10 +1801,10 @@ function InterviewPrep() {
 
                         <div className="mt-2 flex flex-wrap items-center gap-2">
 
-                          <span className={`inline-flex items-center px-2 py-1 rounded-md border text-[9px] font-semibold ${difficulty.text} ${difficulty.bg} ${difficulty.border}`}>
-
+                          <span
+                            className={`inline-flex items-center px-2 py-1 rounded-md border text-[9px] font-semibold ${difficulty.text} ${difficulty.bg} ${difficulty.border}`}
+                          >
                             {question.difficulty}
-
                           </span>
 
 
@@ -1294,20 +1836,15 @@ function InterviewPrep() {
                                   className="text-blue-500"
                                 />
 
-
                                 <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-
                                   Suggested Answer
-
                                 </span>
 
                               </div>
 
 
                               <p className="text-[11px] leading-5 text-slate-600">
-
                                 {question.answer}
-
                               </p>
 
                             </div>
@@ -1327,11 +1864,8 @@ function InterviewPrep() {
                                     className="text-blue-500"
                                   />
 
-
                                   <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-
                                     Key Points
-
                                   </span>
 
                                 </div>
@@ -1348,7 +1882,6 @@ function InterviewPrep() {
                                       >
 
                                         <span className="w-1.5 h-1.5 rounded-full bg-blue-400 mt-1.5 shrink-0" />
-
 
                                         <span>
                                           {point}
@@ -1449,27 +1982,11 @@ function InterviewPrep() {
 
       {showMockInterview && (
 
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4"
-          onMouseDown={(event) => {
-
-            if (
-              event.target ===
-              event.currentTarget
-            ) {
-
-              closeMockInterview()
-
-            }
-
-          }}
-        >
+        <div className="fixed inset-0 z-50 bg-slate-950/40 backdrop-blur-sm flex items-center justify-center p-4">
 
           <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
 
-            {/* ------------------------------------------------
-                MODAL HEADER
-            ------------------------------------------------ */}
+            {/* HEADER */}
 
             <div className="flex items-center justify-between gap-4 px-5 py-4 border-b border-slate-100">
 
@@ -1477,9 +1994,7 @@ function InterviewPrep() {
 
                 <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
 
-                  <BriefcaseBusiness
-                    size={17}
-                  />
+                  <BriefcaseBusiness size={17} />
 
                 </div>
 
@@ -1487,16 +2002,11 @@ function InterviewPrep() {
                 <div>
 
                   <p className="text-xs font-bold text-slate-800">
-
                     Mock Interview
-
                   </p>
 
-
                   <p className="text-[10px] text-slate-400">
-
                     Simulate a real interview session
-
                   </p>
 
                 </div>
@@ -1517,9 +2027,7 @@ function InterviewPrep() {
             </div>
 
 
-            {/* ------------------------------------------------
-                SETUP
-            ------------------------------------------------ */}
+            {/* SETUP */}
 
             {!mockStarted && !mockFinished && (
 
@@ -1534,20 +2042,15 @@ function InterviewPrep() {
                       className="text-blue-600"
                     />
 
-
                     <h3 className="text-sm font-bold text-slate-800">
-
                       Configure your interview
-
                     </h3>
 
                   </div>
 
 
                   <p className="mt-1 text-[10px] leading-4 text-slate-500">
-
                     Choose the type of interview you want to practice.
-
                   </p>
 
 
@@ -1556,9 +2059,7 @@ function InterviewPrep() {
                     <div>
 
                       <label className="block mb-1.5 text-[10px] font-semibold text-slate-500">
-
                         Target Role
-
                       </label>
 
 
@@ -1600,9 +2101,7 @@ function InterviewPrep() {
                     <div>
 
                       <label className="block mb-1.5 text-[10px] font-semibold text-slate-500">
-
                         Difficulty
-
                       </label>
 
 
@@ -1656,7 +2155,7 @@ function InterviewPrep() {
                     <MockInfo
                       icon={Sparkles}
                       value="AI"
-                      label="Ready later"
+                      label="Evaluation"
                     />
 
                   </div>
@@ -1684,9 +2183,7 @@ function InterviewPrep() {
             )}
 
 
-            {/* ------------------------------------------------
-                MOCK QUESTIONS
-            ------------------------------------------------ */}
+            {/* QUESTIONS */}
 
             {mockStarted &&
             !mockFinished && (
@@ -1705,9 +2202,7 @@ function InterviewPrep() {
 
 
                   <span className="text-[10px] text-slate-400">
-
                     {mockRole}
-
                   </span>
 
                 </div>
@@ -1732,6 +2227,8 @@ function InterviewPrep() {
 
 
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
+
+                  {/* QUESTION META */}
 
                   <div className="flex flex-wrap items-center gap-2">
 
@@ -1760,6 +2257,8 @@ function InterviewPrep() {
                   </div>
 
 
+                  {/* QUESTION */}
+
                   <h3 className="mt-3 text-sm font-bold leading-6 text-slate-800">
 
                     {mockQuestions[
@@ -1769,12 +2268,12 @@ function InterviewPrep() {
                   </h3>
 
 
+                  {/* ANSWER */}
+
                   <div className="mt-5">
 
                     <label className="block mb-2 text-[10px] font-semibold text-slate-500">
-
                       Your answer
-
                     </label>
 
 
@@ -1787,6 +2286,10 @@ function InterviewPrep() {
                       }
                       placeholder="Explain your answer as if you were speaking to an interviewer..."
                       rows={6}
+                      disabled={
+                        isEvaluatingAnswer ||
+                        Boolean(mockFeedback)
+                      }
                       onKeyDown={(event) => {
 
                         if (
@@ -1801,40 +2304,62 @@ function InterviewPrep() {
                         }
 
                       }}
-                      className="w-full resize-none rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-700 placeholder:text-slate-400 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-50"
+                      className="w-full resize-none rounded-xl border border-slate-200 bg-white p-3 text-xs leading-5 text-slate-700 placeholder:text-slate-400 outline-none focus:border-blue-300 focus:ring-2 focus:ring-blue-50 disabled:bg-slate-50 disabled:text-slate-500"
                     />
+
+
+                    <p className="mt-2 text-[9px] text-slate-400">
+                      Take your time. Explain your reasoning clearly.
+                    </p>
 
                   </div>
 
 
-                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mt-3">
+                  {/* FEEDBACK */}
 
-                    <p className="text-[9px] text-slate-400">
+                  {mockFeedback && (
 
-                      Take your time. Explain your reasoning clearly.
+                    <InterviewFeedback
+                      content={mockFeedback}
+                    />
 
-                    </p>
+                  )}
 
+
+                  {/* ACTION */}
+
+                  <div className="flex items-center justify-end mt-4">
 
                     <button
                       type="button"
                       disabled={
-                        !mockAnswer.trim()
+                        isEvaluatingAnswer ||
+                        (
+                          !mockAnswer.trim() &&
+                          !mockFeedback
+                        )
                       }
                       onClick={
-                        submitMockAnswer
+                        mockFeedback
+                          ? goToNextMockQuestion
+                          : submitMockAnswer
                       }
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-[10px] font-semibold hover:bg-blue-500 disabled:bg-slate-200 disabled:text-slate-400 transition"
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-600 text-white text-[10px] font-semibold hover:bg-blue-500 disabled:bg-slate-200 disabled:text-slate-400 transition"
                     >
 
-                      {mockIndex ===
-                      mockQuestions.length - 1
-                        ? 'Finish Interview'
-                        : 'Submit Answer'}
+                      {isEvaluatingAnswer
+                        ? 'Evaluating...'
+                        : mockFeedback
+                          ? mockIndex ===
+                            mockQuestions.length - 1
+                            ? 'Finish Interview'
+                            : 'Next Question'
+                          : mockIndex ===
+                            mockQuestions.length - 1
+                            ? 'Submit & Finish'
+                            : 'Submit Answer'}
 
-                      <ArrowRight
-                        size={12}
-                      />
+                      <ArrowRight size={12} />
 
                     </button>
 
@@ -1847,9 +2372,7 @@ function InterviewPrep() {
             )}
 
 
-            {/* ------------------------------------------------
-                MOCK FINISHED
-            ------------------------------------------------ */}
+            {/* FINISHED */}
 
             {mockFinished && (
 
@@ -1863,16 +2386,12 @@ function InterviewPrep() {
 
 
                 <h3 className="mt-4 text-lg font-bold text-slate-900">
-
                   Mock Interview Complete
-
                 </h3>
 
 
                 <p className="mt-1 text-xs leading-5 text-slate-500 max-w-md mx-auto">
-
-                  Great job completing the interview. Your answers are stored in the session and are ready for AI evaluation once the Interview Agent is connected.
-
+                  You completed the mock interview. Each answer was evaluated by the AI Interview Agent during the session.
                 </p>
 
 
@@ -1880,9 +2399,7 @@ function InterviewPrep() {
 
                   <MockInfo
                     icon={Check}
-                    value={
-                      mockAnswers.length
-                    }
+                    value={mockAnswers.length}
                     label="Answered"
                   />
 
@@ -1908,9 +2425,7 @@ function InterviewPrep() {
                   onClick={closeMockInterview}
                   className="mt-5 px-5 py-2.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition"
                 >
-
                   Back to Interview Prep
-
                 </button>
 
               </div>
@@ -1971,9 +2486,7 @@ function StatCard({
 
 
       <p className="mt-0.5 text-[10px] text-slate-400">
-
         {label}
-
       </p>
 
     </div>
@@ -2060,16 +2573,12 @@ function MockInfo({
 
 
       <p className="mt-1 text-xs font-bold text-slate-800">
-
         {value}
-
       </p>
 
 
       <p className="mt-0.5 text-[9px] text-slate-400">
-
         {label}
-
       </p>
 
     </div>

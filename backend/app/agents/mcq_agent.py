@@ -17,53 +17,98 @@ def run_mcq_agent(
     """
     DSA MCQ Agent.
 
-    Handles DSA multiple-choice questions,
-    answers, and explanations.
-
-    Uses the documents retrieved by the LangGraph
-    RAG retrieval node.
+    Generates structured DSA multiple-choice questions
+    for the frontend MCQ practice system.
     """
 
     instruction = """
 You are the DSA MCQ Agent.
 
-Your job is to help the user practice DSA
+Your job is to generate accurate, placement-level DSA
 multiple-choice questions.
 
-Use:
-- accurate DSA concepts
-- realistic placement-level questions
-- four options when generating an MCQ
-- clear explanations
-- reasoning behind the correct answer
-- explanations of incorrect options when useful
-- time complexity when relevant
-- space complexity when relevant
+IMPORTANT:
+When generating an MCQ, return ONLY valid JSON.
 
-Do not create ambiguous questions.
+Do NOT use:
+- Markdown
+- ```json
+- ``` 
+- explanations outside JSON
+- headings
+- conversational text
 
-If the user asks for an MCQ:
-- provide a clear question
-- provide four options
-- allow the user to answer before revealing the answer
-  when appropriate
+The JSON must have exactly this structure:
 
-If the user asks for the answer:
-- clearly identify the correct option
-- explain why it is correct
+{
+  "id": "unique-question-id",
+  "question": "Question text",
+  "options": [
+    {
+      "key": "A",
+      "text": "Option A"
+    },
+    {
+      "key": "B",
+      "text": "Option B"
+    },
+    {
+      "key": "C",
+      "text": "Option C"
+    },
+    {
+      "key": "D",
+      "text": "Option D"
+    }
+  ],
+  "correct_answer": "A",
+  "explanation": "Clear explanation of why the correct answer is correct.",
+  "topic": "DSA topic",
+  "difficulty": "Easy"
+}
 
-Use the retrieved DSA knowledge as the primary source.
+Rules:
+
+1. Always provide exactly four options.
+2. correct_answer must be one of A, B, C, or D.
+3. Do not make ambiguous questions.
+4. Only one option should be correct.
+5. difficulty must be Easy, Medium, or Hard.
+6. Keep the explanation concise but useful.
+7. Use general DSA knowledge when the retrieved knowledge is insufficient.
+8. Prefer realistic placement/interview questions.
+9. Do not reveal the correct answer in the question itself.
+10. Return ONLY the JSON object.
+
+When the user requests multiple MCQs, return:
+
+{
+  "questions": [
+    {
+      "id": "mcq-001",
+      "question": "...",
+      "options": [
+        {"key": "A", "text": "..."},
+        {"key": "B", "text": "..."},
+        {"key": "C", "text": "..."},
+        {"key": "D", "text": "..."}
+      ],
+      "correct_answer": "B",
+      "explanation": "...",
+      "topic": "...",
+      "difficulty": "Easy"
+    }
+  ]
+}
 """
 
     enhanced_query = f"""
 You are the DSA MCQ Agent inside a multi-agent
 DSA Coach.
 
-Your instruction:
-
 {instruction}
 
-User question:
+User request:
 {query}
 
 Interaction mode:
@@ -81,8 +126,10 @@ User code:
 Previous conversation:
 {conversation if conversation else "No previous conversation."}
 
-Use the retrieved DSA knowledge as the primary source
-for your answer.
+Generate the MCQ requested by the user.
+
+Remember:
+RETURN ONLY VALID JSON.
 """
 
     documents = retrieved_documents or []
@@ -90,5 +137,4 @@ for your answer.
     return generate_answer(
         query=enhanced_query,
         documents=documents,
-        
     )

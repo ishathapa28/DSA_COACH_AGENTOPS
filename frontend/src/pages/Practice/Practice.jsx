@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import {
   Search,
@@ -11,14 +11,19 @@ import {
 import { Link } from 'react-router-dom'
 
 import { problems } from '../../data/problem'
+import { getCompletedProblems } from '../../services/submissionService'
+import useAuth from '../../hooks/useAuth'
 
 
 function Practice() {
 
+  const { user } = useAuth()
+
   const [search, setSearch] = useState('')
   const [difficulty, setDifficulty] = useState('All')
   const [topic, setTopic] = useState('All')
-
+  const [completedProblemIds, setCompletedProblemIds] =
+  useState(new Set())
 
   // Get topics dynamically from the problem data
   const topics = [
@@ -28,6 +33,41 @@ function Practice() {
     )
   ]
 
+  useEffect(() => {
+
+    async function loadCompletedProblems() {
+
+      if (!user) {
+        setCompletedProblemIds(new Set())
+        return
+      }
+
+      try {
+
+        const data =
+          await getCompletedProblems(user.uid)
+
+        setCompletedProblemIds(
+          new Set(
+            data.completed_problem_ids || []
+          )
+        )
+
+      } catch (error) {
+
+        console.error(
+          'Failed to load completed problems:',
+          error
+        )
+
+        setCompletedProblemIds(new Set())
+      }
+
+    }
+
+    loadCompletedProblems()
+
+  }, [user])
 
   // Filter problems
   const filteredProblems = useMemo(() => {
@@ -279,7 +319,10 @@ function Practice() {
 
             {
               problems.filter(
-                (problem) => problem.solved
+                (problem) =>
+                  completedProblemIds.has(
+                    String(problem.id)
+                  )
               ).length
             }
 
@@ -301,7 +344,10 @@ function Practice() {
 
             {
               problems.filter(
-                (problem) => !problem.solved
+                (problem) =>
+                  !completedProblemIds.has(
+                    String(problem.id)
+                  )
               ).length
             }
 
@@ -385,7 +431,9 @@ function Practice() {
 
                     <div className="mt-1">
 
-                      {problem.solved ? (
+                      {completedProblemIds.has(
+                        String(problem.id)
+                      ) ? (
 
                         <CheckCircle2
                           size={20}
@@ -486,7 +534,9 @@ function Practice() {
                     "
                   >
 
-                    {problem.solved
+                    {completedProblemIds.has(
+                      String(problem.id)
+                    )
                       ? 'Review'
                       : 'Solve'
                     }

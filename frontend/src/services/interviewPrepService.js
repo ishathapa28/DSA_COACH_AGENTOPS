@@ -1142,67 +1142,129 @@ function simulateDelay(milliseconds) {
 
 }
 
+// ============================================================
+// EVALUATE MOCK INTERVIEW ANSWER
+// ============================================================
 
-// ============================================================
-// FUTURE FASTAPI EXAMPLE
-// ============================================================
-//
-// const response = await fetch(
-//   `${API_BASE_URL}/api/interview-prep/questions`,
-//   {
-//     method: 'GET'
-//   }
-// )
-//
-// const data = await response.json()
-//
-// return data.questions
-//
-// ============================================================
-//
-// FUTURE MOCK INTERVIEW:
-//
-// const response = await fetch(
-//   `${API_BASE_URL}/api/interview-prep/mock/start`,
-//   {
-//     method: 'POST',
-//     headers: {
-//       'Content-Type': 'application/json'
-//     },
-//     body: JSON.stringify({
-//       role,
-//       difficulty,
-//       count
-//     })
-//   }
-// )
-//
-// const data = await response.json()
-//
-// return data.questions
-//
-// ============================================================
-//
-// FUTURE AI EVALUATION:
-//
-// const response = await fetch(
-//   `${API_BASE_URL}/api/interview-prep/evaluate`,
-//   {
-//     method: 'POST',
-//     headers: {
-//       'Content-Type': 'application/json'
-//     },
-//     body: JSON.stringify({
-//       role,
-//       question,
-//       answer,
-//       conversation
-//     })
-//   }
-// )
-//
-// const data = await response.json()
-//
-// return data
-//
-// ============================================================
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+
+
+export async function evaluateInterviewAnswer({
+  question,
+  answer,
+  role = 'Software Developer',
+  category = '',
+  topic = '',
+  difficulty = 'Medium',
+  conversation = [],
+  threadId = null
+}) {
+
+  const response = await fetch(
+    `${API_BASE_URL}/api/coach/ask`,
+    {
+      method: 'POST',
+
+      headers: {
+        'Content-Type': 'application/json'
+      },
+
+      body: JSON.stringify({
+
+        message: `
+Act as an interviewer evaluating the candidate's answer.
+
+Interview role:
+${role}
+
+Category:
+${category}
+
+Topic:
+${topic}
+
+Difficulty:
+${difficulty}
+
+Interview question:
+${question}
+
+Candidate's answer:
+${answer}
+
+Evaluate the answer as a technical interviewer.
+
+Return clean Markdown with exactly these sections:
+
+### Evaluation
+Say whether the answer is correct, partially correct, or incorrect.
+
+### What You Did Well
+Mention the strongest parts of the answer.
+
+### What Is Missing
+Mention important concepts the candidate missed or explained incorrectly.
+
+### How to Improve
+Give concrete advice for making the answer stronger in an interview.
+
+### Interview Score
+Give a score from 1 to 10 and briefly explain the score.
+
+Do not provide a completely unrelated solution.
+Do not ask another interview question yet.
+        `.trim(),
+
+        mode: 'interview',
+
+        language: 'java',
+
+        code: '',
+
+        problem: null,
+
+        conversation,
+
+        thread_id: threadId
+      })
+    }
+  )
+
+
+  if (!response.ok) {
+
+    let message =
+      `Interview evaluation failed with status ${response.status}`
+
+    try {
+
+      const errorData =
+        await response.json()
+
+      if (errorData?.detail) {
+        message = errorData.detail
+      }
+
+    } catch {
+      // Keep default error.
+    }
+
+    throw new Error(message)
+  }
+
+
+  const data = await response.json()
+
+
+  if (!data?.answer) {
+
+    throw new Error(
+      'Interview Agent returned an invalid response.'
+    )
+
+  }
+
+
+  return data
+}

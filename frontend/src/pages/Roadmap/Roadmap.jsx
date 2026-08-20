@@ -8,45 +8,376 @@ import {
   Trophy
 } from 'lucide-react'
 
-import { Link } from 'react-router-dom'
+import {
+  Link,
+  useNavigate
+} from 'react-router-dom'
+
+import {
+  useEffect,
+  useMemo,
+  useState
+} from 'react'
 
 import { roadmap } from '../../data/roadmap'
+import { problems } from '../../data/problem'
+import { getCompletedProblems } from '../../services/submissionService'
+import useAuth from '../../hooks/useAuth'
 
 
 function getProgress(completed, total) {
-  if (!total) return 0
 
-  return Math.round((completed / total) * 100)
+  if (!total) {
+    return 0
+  }
+
+  return Math.round(
+    (completed / total) * 100
+  )
 }
 
 
 function Roadmap() {
 
-  const totalProblems = roadmap.reduce(
-    (sum, section) => sum + section.problems,
-    0
-  )
+  const navigate = useNavigate()
 
-  const completedProblems = roadmap.reduce(
-    (sum, section) =>
-      sum +
-      Math.round((section.progress / 100) * section.problems),
-    0
-  )
+  const { user, loading: authLoading } =
+    useAuth()
 
-  const overallProgress = getProgress(
-    completedProblems,
-    totalProblems
-  )
 
-  const currentTopic = roadmap.find(
-    (section) =>
-      section.status === 'current' ||
-      section.status === 'unlocked'
-  )
+  // ==========================================================
+  // COMPLETED PROBLEMS
+  // ==========================================================
+
+  const [
+    completedProblemIds,
+    setCompletedProblemIds
+  ] = useState([])
+
+
+  const [
+    isLoadingProgress,
+    setIsLoadingProgress
+  ] = useState(true)
+
+
+  // ==========================================================
+  // LOAD USER PROGRESS
+  // ==========================================================
+
+  useEffect(() => {
+
+    let mounted = true
+
+
+    const loadProgress = async () => {
+
+      if (authLoading) {
+        return
+      }
+
+
+      try {
+
+        setIsLoadingProgress(true)
+
+
+        const data =
+          await getCompletedProblems(
+            user?.uid || null
+          )
+
+
+        if (!mounted) {
+          return
+        }
+
+
+        setCompletedProblemIds(
+          Array.isArray(
+            data?.completed_problem_ids
+          )
+            ? data.completed_problem_ids.map(
+                String
+              )
+            : []
+        )
+
+      } catch (error) {
+
+        console.error(
+          'Roadmap progress loading error:',
+          error
+        )
+
+
+        if (mounted) {
+
+          setCompletedProblemIds([])
+
+        }
+
+      } finally {
+
+        if (mounted) {
+
+          setIsLoadingProgress(false)
+
+        }
+
+      }
+
+    }
+
+
+    loadProgress()
+
+
+    return () => {
+
+      mounted = false
+
+    }
+
+  }, [
+    user?.uid,
+    authLoading
+  ])
+
+
+  // ==========================================================
+  // BUILD DYNAMIC ROADMAP
+  // ==========================================================
+
+  const dynamicRoadmap =
+    useMemo(() => {
+
+      return roadmap.map(
+        (section, index) => {
+
+          const sectionProblemIds =
+            section.problemIds || []
+
+
+          const total =
+            sectionProblemIds.length
+
+
+          const completed =
+            sectionProblemIds.filter(
+              (problemId) =>
+                completedProblemIds.includes(
+                  String(problemId)
+                )
+            ).length
+
+
+          const progress =
+            getProgress(
+              completed,
+              total
+            )
+
+
+          return {
+
+            ...section,
+
+            index,
+
+            problems: total,
+
+            completedProblems: completed,
+
+            progress
+
+          }
+
+        }
+      )
+
+    }, [
+      completedProblemIds
+    ])
+
+
+  // ==========================================================
+  // DETERMINE STATUS
+  //
+  // completed:
+  //   every problem in the section is completed
+  //
+  // current:
+  //   first incomplete section after completed sections
+  //
+  // unlocked:
+  //   sections after current
+  //
+  // locked:
+  //   not used for the first few sections until prerequisite
+  //   section becomes complete
+  // ==========================================================
+
+  const roadmapWithStatus =
+    useMemo(() => {
+
+      let currentFound = false
+
+
+      return dynamicRoadmap.map(
+        (section) => {
+
+          const isCompleted =
+            section.problems > 0 &&
+            section.completedProblems ===
+              section.problems
+
+
+          if (isCompleted) {
+
+            return {
+              ...section,
+              status: 'completed'
+            }
+
+          }
+
+
+          if (!currentFound) {
+
+            currentFound = true
+
+            return {
+              ...section,
+              status: 'current'
+            }
+
+          }
+
+
+          return {
+            ...section,
+            status: 'locked'
+          }
+
+        }
+      )
+
+    }, [
+      dynamicRoadmap
+    ])
+
+
+  // ==========================================================
+  // TOTAL PROGRESS
+  // ==========================================================
+
+  const totalProblems =
+    problems.length
+
+
+  const completedProblems =
+    completedProblemIds.filter(
+      (problemId) =>
+        problems.some(
+          (problem) =>
+            String(problem.id) ===
+            String(problemId)
+        )
+    ).length
+
+
+  const overallProgress =
+    getProgress(
+      completedProblems,
+      totalProblems
+    )
+
+
+  // ==========================================================
+  // CURRENT TOPIC
+  // ==========================================================
+
+  const currentTopic =
+    roadmapWithStatus.find(
+      (section) =>
+        section.status === 'current'
+    )
+
+
+  // ==========================================================
+  // ROADMAP AGENT
+  // ==========================================================
+
+  const handleAskRoadmapAgent = () => {
+
+    navigate(
+      '/ai-coach',
+      {
+        state: {
+
+          mode: 'roadmap',
+
+          message:
+            'Based on my current DSA roadmap progress, what should I learn next and why?',
+
+          roadmap: roadmapWithStatus.map(
+            (section) => ({
+              id: section.id,
+              title: section.title,
+              status: section.status,
+              progress: section.progress,
+              completedProblems:
+                section.completedProblems,
+              totalProblems:
+                section.problems,
+              topics: section.topics
+            })
+          )
+
+        }
+      }
+    )
+
+  }
+
+
+  // ==========================================================
+  // LOADING STATE
+  // ==========================================================
+
+  if (
+    authLoading ||
+    isLoadingProgress
+  ) {
+
+    return (
+
+      <div className="max-w-7xl mx-auto space-y-8 pb-10">
+
+        <div className="animate-pulse space-y-5">
+
+          <div className="h-32 rounded-2xl bg-slate-100" />
+
+          <div className="h-40 rounded-2xl bg-slate-100" />
+
+          <div className="h-24 rounded-2xl bg-slate-100" />
+
+          <div className="h-24 rounded-2xl bg-slate-100" />
+
+          <div className="h-24 rounded-2xl bg-slate-100" />
+
+        </div>
+
+      </div>
+
+    )
+
+  }
 
 
   return (
+
     <div className="max-w-7xl mx-auto space-y-8 pb-10">
 
       {/* ========================================= */}
@@ -223,7 +554,8 @@ function Roadmap() {
 
               <h2 className="mt-3 text-xl font-bold text-slate-900">
 
-                {currentTopic?.title || 'Start your journey'}
+                {currentTopic?.title ||
+                  'Start your journey'}
 
               </h2>
 
@@ -256,7 +588,8 @@ function Roadmap() {
                   <div
                     className="h-full rounded-full bg-blue-600 transition-all duration-500"
                     style={{
-                      width: `${overallProgress}%`
+                      width:
+                        `${overallProgress}%`
                     }}
                   />
 
@@ -344,285 +677,292 @@ function Roadmap() {
 
         <div className="space-y-4">
 
-          {roadmap.map((section, index) => {
+          {roadmapWithStatus.map(
+            (section, index) => {
 
-            const isCompleted =
-              section.status === 'completed'
+              const isCompleted =
+                section.status === 'completed'
 
-            const isCurrent =
-              section.status === 'current'
+              const isCurrent =
+                section.status === 'current'
 
-            const isUnlocked =
-              section.status === 'unlocked'
+              const isUnlocked =
+                section.status === 'unlocked'
 
-            const isLocked =
-              section.status === 'locked'
+              const isLocked =
+                section.status === 'locked'
 
 
-            return (
+              return (
 
-              <div
-                key={section.id}
-                className={`
-                  group
-                  relative
-                  overflow-hidden
-                  rounded-2xl
-                  border
-                  bg-white
-                  shadow-sm
-                  transition
+                <div
+                  key={section.id}
+                  className={`
+                    group
+                    relative
+                    overflow-hidden
+                    rounded-2xl
+                    border
+                    bg-white
+                    shadow-sm
+                    transition
 
-                  ${
-                    isCurrent
-                      ? 'border-blue-200 shadow-blue-100/50'
-                      : 'border-slate-200'
-                  }
+                    ${
+                      isCurrent
+                        ? 'border-blue-200 shadow-blue-100/50'
+                        : 'border-slate-200'
+                    }
 
-                  ${
-                    isLocked
-                      ? 'opacity-75'
-                      : 'hover:border-slate-300 hover:shadow-md'
-                  }
-                `}
-              >
+                    ${
+                      isLocked
+                        ? 'opacity-75'
+                        : 'hover:border-slate-300 hover:shadow-md'
+                    }
+                  `}
+                >
 
-                {/* Top section */}
+                  {/* Top section */}
 
-                <div className="p-5 lg:p-6">
+                  <div className="p-5 lg:p-6">
 
-                  <div className="flex flex-col lg:flex-row lg:items-center gap-5">
+                    <div className="flex flex-col lg:flex-row lg:items-center gap-5">
 
-                    {/* Number / status */}
+                      {/* Number / status */}
 
-                    <div
-                      className={`
-                        w-12
-                        h-12
-                        rounded-xl
-                        flex
-                        items-center
-                        justify-center
-                        shrink-0
+                      <div
+                        className={`
+                          w-12
+                          h-12
+                          rounded-xl
+                          flex
+                          items-center
+                          justify-center
+                          shrink-0
 
-                        ${
-                          isCompleted
-                            ? 'bg-emerald-50 text-emerald-600'
-                            : isCurrent
-                              ? 'bg-blue-50 text-blue-600'
-                              : isUnlocked
-                                ? 'bg-violet-50 text-violet-600'
-                                : 'bg-slate-100 text-slate-400'
-                        }
-                      `}
-                    >
+                          ${
+                            isCompleted
+                              ? 'bg-emerald-50 text-emerald-600'
+                              : isCurrent
+                                ? 'bg-blue-50 text-blue-600'
+                                : isUnlocked
+                                  ? 'bg-violet-50 text-violet-600'
+                                  : 'bg-slate-100 text-slate-400'
+                          }
+                        `}
+                      >
 
-                      {isCompleted ? (
+                        {isCompleted ? (
 
-                        <CheckCircle2 size={21} />
+                          <CheckCircle2 size={21} />
 
-                      ) : isLocked ? (
+                        ) : isLocked ? (
 
-                        <Lock size={18} />
+                          <Lock size={18} />
 
-                      ) : (
+                        ) : (
 
-                        <span className="text-sm font-bold">
-                          {String(index + 1).padStart(2, '0')}
-                        </span>
+                          <span className="text-sm font-bold">
+                            {String(
+                              index + 1
+                            ).padStart(2, '0')}
+                          </span>
 
-                      )}
+                        )}
+
+                      </div>
+
+
+                      {/* Main info */}
+
+                      <div className="flex-1 min-w-0">
+
+                        <div className="flex flex-wrap items-center gap-2">
+
+                          <h3 className="text-lg font-bold text-slate-900">
+                            {section.title}
+                          </h3>
+
+
+                          <span
+                            className={`
+                              px-2
+                              py-0.5
+                              rounded-full
+                              text-[10px]
+                              font-semibold
+
+                              ${
+                                isCompleted
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : isCurrent
+                                    ? 'bg-blue-50 text-blue-700'
+                                    : isUnlocked
+                                      ? 'bg-violet-50 text-violet-700'
+                                      : 'bg-slate-100 text-slate-500'
+                              }
+                            `}
+                          >
+
+                            {isCompleted
+                              ? 'Completed'
+                              : isCurrent
+                                ? 'Current'
+                                : isUnlocked
+                                  ? 'Unlocked'
+                                  : 'Locked'}
+
+                          </span>
+
+                        </div>
+
+
+                        <p className="mt-1 text-sm text-slate-500">
+                          {section.description}
+                        </p>
+
+
+                        <div className="mt-2 text-xs text-slate-400">
+                          {section.level} · {section.problems} problems
+                        </div>
+
+                      </div>
+
+
+                      {/* Progress */}
+
+                      <div className="lg:w-44 shrink-0">
+
+                        <div className="flex items-center justify-between text-xs">
+
+                          <span className="text-slate-400">
+                            Progress
+                          </span>
+
+                          <span className="font-semibold text-slate-700">
+                            {section.progress}%
+                          </span>
+
+                        </div>
+
+
+                        <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+
+                          <div
+                            className={`
+                              h-full
+                              rounded-full
+                              transition-all
+
+                              ${
+                                isCompleted
+                                  ? 'bg-emerald-500'
+                                  : isCurrent
+                                    ? 'bg-blue-600'
+                                    : 'bg-slate-300'
+                              }
+                            `}
+                            style={{
+                              width:
+                                `${section.progress}%`
+                            }}
+                          />
+
+                        </div>
+
+                      </div>
+
+                    </div>
+
+                  </div>
+
+
+                  {/* Topics */}
+
+                  <div className="border-t border-slate-100">
+
+                    <div className="px-5 lg:px-6 py-4">
+
+                      <div className="flex flex-wrap gap-2">
+
+                        {section.topics.map(
+                          (topic) => (
+
+                            <span
+                              key={`${section.id}-${topic}`}
+                              className={`
+                                px-3
+                                py-1.5
+                                rounded-lg
+                                text-xs
+                                font-medium
+                                border
+
+                                ${
+                                  isLocked
+                                    ? 'bg-slate-50 border-slate-100 text-slate-400'
+                                    : isCompleted
+                                      ? 'bg-emerald-50 border-emerald-100 text-emerald-700'
+                                      : isCurrent
+                                        ? 'bg-blue-50 border-blue-100 text-blue-700'
+                                        : 'bg-slate-50 border-slate-200 text-slate-600'
+                                }
+                              `}
+                            >
+
+                              {topic}
+
+                            </span>
+
+                          )
+                        )}
+
+                      </div>
 
                     </div>
 
 
-                    {/* Main info */}
+                    {/* Action */}
 
-                    <div className="flex-1 min-w-0">
+                    {!isLocked && (
 
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="px-5 lg:px-6 pb-5">
 
-                        <h3 className="text-lg font-bold text-slate-900">
-                          {section.title}
-                        </h3>
-
-
-                        <span
-                          className={`
-                            px-2
-                            py-0.5
-                            rounded-full
-                            text-[10px]
+                        <Link
+                          to="/practice"
+                          className="
+                            inline-flex
+                            items-center
+                            gap-2
+                            text-sm
                             font-semibold
-
-                            ${
-                              isCompleted
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : isCurrent
-                                  ? 'bg-blue-50 text-blue-700'
-                                  : isUnlocked
-                                    ? 'bg-violet-50 text-violet-700'
-                                    : 'bg-slate-100 text-slate-500'
-                            }
-                          `}
+                            text-blue-600
+                            hover:text-blue-700
+                          "
                         >
 
                           {isCompleted
-                            ? 'Completed'
-                            : isCurrent
-                              ? 'Current'
-                              : isUnlocked
-                                ? 'Unlocked'
-                                : 'Locked'}
+                            ? 'Review problems'
+                            : 'Continue learning'}
 
-                        </span>
+                          <ArrowRight
+                            size={15}
+                            className="group-hover:translate-x-0.5 transition"
+                          />
 
-                      </div>
-
-
-                      <p className="mt-1 text-sm text-slate-500">
-                        {section.description}
-                      </p>
-
-
-                      <div className="mt-2 text-xs text-slate-400">
-                        {section.level} · {section.problems} problems
-                      </div>
-
-                    </div>
-
-
-                    {/* Progress */}
-
-                    <div className="lg:w-44 shrink-0">
-
-                      <div className="flex items-center justify-between text-xs">
-
-                        <span className="text-slate-400">
-                          Progress
-                        </span>
-
-                        <span className="font-semibold text-slate-700">
-                          {section.progress}%
-                        </span>
+                        </Link>
 
                       </div>
 
-
-                      <div className="mt-2 h-1.5 rounded-full bg-slate-100 overflow-hidden">
-
-                        <div
-                          className={`
-                            h-full
-                            rounded-full
-                            transition-all
-
-                            ${
-                              isCompleted
-                                ? 'bg-emerald-500'
-                                : isCurrent
-                                  ? 'bg-blue-600'
-                                  : 'bg-slate-300'
-                            }
-                          `}
-                          style={{
-                            width: `${section.progress}%`
-                          }}
-                        />
-
-                      </div>
-
-                    </div>
+                    )}
 
                   </div>
 
                 </div>
 
+              )
 
-                {/* Topics */}
-
-                <div className="border-t border-slate-100">
-
-                  <div className="px-5 lg:px-6 py-4">
-
-                    <div className="flex flex-wrap gap-2">
-
-                      {section.topics.map((topic) => (
-
-                        <span
-                          key={`${section.id}-${topic}`}
-                          className={`
-                            px-3
-                            py-1.5
-                            rounded-lg
-                            text-xs
-                            font-medium
-                            border
-
-                            ${
-                              isLocked
-                                ? 'bg-slate-50 border-slate-100 text-slate-400'
-                                : isCompleted
-                                  ? 'bg-emerald-50 border-emerald-100 text-emerald-700'
-                                  : isCurrent
-                                    ? 'bg-blue-50 border-blue-100 text-blue-700'
-                                    : 'bg-slate-50 border-slate-200 text-slate-600'
-                            }
-                          `}
-                        >
-
-                          {topic}
-
-                        </span>
-
-                      ))}
-
-                    </div>
-
-                  </div>
-
-
-                  {/* Action */}
-
-                  {!isLocked && (
-
-                    <div className="px-5 lg:px-6 pb-5">
-
-                      <Link
-                        to="/practice"
-                        className="
-                          inline-flex
-                          items-center
-                          gap-2
-                          text-sm
-                          font-semibold
-                          text-blue-600
-                          hover:text-blue-700
-                        "
-                      >
-
-                        {isCompleted
-                          ? 'Review problems'
-                          : 'Continue learning'}
-
-                        <ArrowRight
-                          size={15}
-                          className="group-hover:translate-x-0.5 transition"
-                        />
-
-                      </Link>
-
-                    </div>
-
-                  )}
-
-                </div>
-
-              </div>
-
-            )
-
-          })}
+            }
+          )}
 
         </div>
 
@@ -691,8 +1031,9 @@ function Roadmap() {
           </div>
 
 
-          <Link
-            to="/practice"
+          <button
+            type="button"
+            onClick={handleAskRoadmapAgent}
             className="
               inline-flex
               items-center
@@ -711,11 +1052,11 @@ function Roadmap() {
             "
           >
 
-            Explore Problems
+            Ask AI Coach
 
             <ArrowRight size={16} />
 
-          </Link>
+          </button>
 
         </div>
 
@@ -735,6 +1076,7 @@ function Roadmap() {
       </section>
 
     </div>
+
   )
 }
 

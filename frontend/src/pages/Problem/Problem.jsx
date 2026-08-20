@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import Editor from '@monaco-editor/react'
+import useAuth from '../../hooks/useAuth'
 
 import {
   ArrowLeft,
+  Bookmark as BookmarkIcon,
   CheckCircle2,
   Lightbulb,
   Play,
@@ -15,10 +17,54 @@ import {
 } from 'lucide-react'
 
 import { problems } from '../../data/problem'
-import { runCode } from '../../services/submissionService'
+import {
+  runCode,
+  getSavedCode
+} from '../../services/submissionService'
+
+
+function getBookmarkStorageKey(userId) {
+  return `dsaCoachBookmarks_${userId}`
+}
+
+
+function loadUserBookmarks(userId) {
+
+  if (!userId) {
+    return []
+  }
+
+  try {
+
+    const saved =
+      localStorage.getItem(
+        getBookmarkStorageKey(userId)
+      )
+
+    if (!saved) {
+      return []
+    }
+
+    const parsed =
+      JSON.parse(saved)
+
+    return Array.isArray(parsed)
+      ? parsed
+      : []
+
+  } catch {
+
+    return []
+
+  }
+
+}
+
 
 function Problem() {
+
   const { id } = useParams()
+  const { user } = useAuth()
 
   const navigate = useNavigate()
 
@@ -50,21 +96,6 @@ function Problem() {
     javascript: problem?.starterCode?.javascript || ''
   })
 
-  /*
-    executionResult:
-
-    null
-
-    OR
-
-    {
-      type: 'run' | 'submit',
-      status: 'running' | 'passed' | 'failed',
-      message: string,
-      runtime: string,
-      memory: string
-    }
-  */
 
   const [executionResult, setExecutionResult] = useState(null)
 
@@ -80,8 +111,11 @@ function Problem() {
 
   const [hintIndex, setHintIndex] = useState(0)
 
-  // Used to clean up simulated execution timers
+  // Used to clean up execution timers
   const executionTimerRef = useRef(null)
+
+  const [isBookmarked, setIsBookmarked] =
+    useState(false)
 
 
   // --------------------------------------------------
@@ -89,6 +123,7 @@ function Problem() {
   // --------------------------------------------------
 
   const languageTemplates = useMemo(() => {
+
     if (!problem) {
       return {
         java: '',
@@ -102,7 +137,116 @@ function Problem() {
       python: problem.starterCode?.python || '',
       javascript: problem.starterCode?.javascript || ''
     }
+
   }, [problem])
+
+
+  // --------------------------------------------------
+  // Load bookmark status
+  // --------------------------------------------------
+
+  useEffect(() => {
+
+    if (
+      !user?.uid ||
+      !problem?.id
+    ) {
+
+      setIsBookmarked(false)
+
+      return
+
+    }
+
+
+    const bookmarks =
+      loadUserBookmarks(
+        user.uid
+      )
+
+
+    setIsBookmarked(
+      bookmarks.some(
+        (bookmarkId) =>
+          String(bookmarkId) ===
+          String(problem.id)
+      )
+    )
+
+  }, [
+    user?.uid,
+    problem?.id
+  ])
+
+
+  // --------------------------------------------------
+  // Toggle bookmark
+  // --------------------------------------------------
+
+  const handleBookmarkToggle = () => {
+
+    if (
+      !user?.uid ||
+      !problem?.id
+    ) {
+      return
+    }
+
+
+    const key =
+      getBookmarkStorageKey(
+        user.uid
+      )
+
+
+    const currentBookmarks =
+      loadUserBookmarks(
+        user.uid
+      )
+
+
+    const problemId =
+      String(
+        problem.id
+      )
+
+
+    const alreadyBookmarked =
+      currentBookmarks.some(
+        (bookmarkId) =>
+          String(bookmarkId) ===
+          problemId
+      )
+
+
+    const updatedBookmarks =
+      alreadyBookmarked
+
+        ? currentBookmarks.filter(
+            (bookmarkId) =>
+              String(bookmarkId) !==
+              problemId
+          )
+
+        : [
+            ...currentBookmarks,
+            problemId
+          ]
+
+
+    localStorage.setItem(
+      key,
+      JSON.stringify(
+        updatedBookmarks
+      )
+    )
+
+
+    setIsBookmarked(
+      !alreadyBookmarked
+    )
+
+  }
 
 
   // --------------------------------------------------
@@ -110,11 +254,21 @@ function Problem() {
   // --------------------------------------------------
 
   useEffect(() => {
+
     return () => {
-      if (executionTimerRef.current) {
-        clearTimeout(executionTimerRef.current)
+
+      if (
+        executionTimerRef.current
+      ) {
+
+        clearTimeout(
+          executionTimerRef.current
+        )
+
       }
+
     }
+
   }, [])
 
 
@@ -123,7 +277,9 @@ function Problem() {
   // --------------------------------------------------
 
   useEffect(() => {
+
     if (!problem) {
+
       setCode('')
 
       setCodeByLanguage({
@@ -145,19 +301,33 @@ function Problem() {
       setHintIndex(0)
 
       return
+
     }
 
+
     const newCodeByLanguage = {
-      java: problem.starterCode?.java || '',
-      python: problem.starterCode?.python || '',
-      javascript: problem.starterCode?.javascript || ''
+
+      java:
+        problem.starterCode?.java || '',
+
+      python:
+        problem.starterCode?.python || '',
+
+      javascript:
+        problem.starterCode?.javascript || ''
+
     }
+
 
     setLanguage('java')
 
-    setCodeByLanguage(newCodeByLanguage)
+    setCodeByLanguage(
+      newCodeByLanguage
+    )
 
-    setCode(newCodeByLanguage.java)
+    setCode(
+      newCodeByLanguage.java
+    )
 
     setExecutionResult(null)
 
@@ -175,15 +345,112 @@ function Problem() {
 
 
   // --------------------------------------------------
+  // Load previously submitted code
+  // --------------------------------------------------
+
+  useEffect(() => {
+
+    let mounted = true
+
+
+    const loadSavedCode = async () => {
+
+      if (
+        !user?.uid ||
+        !problem?.id ||
+        !language
+      ) {
+        return
+      }
+
+
+      try {
+
+        const savedCode =
+          await getSavedCode({
+
+            userId:
+              user.uid,
+
+            problemId:
+              problem.id,
+
+            language
+
+          })
+
+
+        if (!mounted) {
+          return
+        }
+
+
+        if (
+          typeof savedCode?.code === 'string' &&
+          savedCode.code.length > 0
+        ) {
+
+          setCode(
+            savedCode.code
+          )
+
+
+          setCodeByLanguage(
+            (previous) => ({
+
+              ...previous,
+
+              [language]:
+                savedCode.code
+
+            })
+          )
+
+        }
+
+      } catch (error) {
+
+        console.error(
+          'Saved code loading error:',
+          error
+        )
+
+        // Do not break the problem page
+        // if saved code cannot be loaded.
+
+      }
+
+    }
+
+
+    loadSavedCode()
+
+
+    return () => {
+
+      mounted = false
+
+    }
+
+  }, [
+    user?.uid,
+    problem?.id,
+    language
+  ])
+
+
+  // --------------------------------------------------
   // Helper: clear execution state
   // --------------------------------------------------
 
   const clearExecutionState = () => {
+
     setExecutionResult(null)
 
     setRunStatus('idle')
 
     setSubmitStatus('idle')
+
   }
 
 
@@ -204,77 +471,121 @@ function Problem() {
     if (!code.trim()) {
 
       setExecutionResult({
+
         type: 'run',
+
         status: 'failed',
-        message: 'Your code is empty. Write a solution before running it.',
+
+        message:
+          'Your code is empty. Write a solution before running it.',
+
         runtime: '-',
+
         memory: '-'
+
       })
 
       setRunStatus('failed')
+
       setSubmitStatus('idle')
+
       setActiveTab('output')
 
       return
+
     }
 
 
     if (!problem?.testCases?.length) {
 
       setExecutionResult({
+
         type: 'run',
+
         status: 'failed',
-        message: 'No test cases are available for this problem.',
+
+        message:
+          'No test cases are available for this problem.',
+
         runtime: '-',
+
         memory: '-'
+
       })
 
       setRunStatus('failed')
+
       setSubmitStatus('idle')
+
       setActiveTab('output')
 
       return
+
     }
 
 
     setRunStatus('running')
+
     setSubmitStatus('idle')
+
     setActiveTab('output')
 
 
     setExecutionResult({
+
       type: 'run',
+
       status: 'running',
+
       message: 'Running test cases...',
+
       runtime: '-',
+
       memory: '-'
+
     })
 
 
     try {
 
-      const result = await runCode({
-        problemId: String(problem.id),
-        language,
-        code,
-        testCases: problem.testCases
-      })
+      const result =
+        await runCode({
+
+          problemId:
+            String(problem.id),
+
+          language,
+
+          code,
+
+          testCases:
+            problem.testCases,
+
+          action: 'run'
+
+        })
 
 
       setExecutionResult({
+
         type: 'run',
+
         status:
           result.status === 'passed'
             ? 'passed'
             : 'failed',
 
         message:
-          result.message || 'Execution completed.',
+          result.message ||
+          'Execution completed.',
 
         runtime: '-',
+
         memory: '-',
 
-        results: result.results || []
+        results:
+          result.results || []
+
       })
 
 
@@ -293,18 +604,28 @@ function Problem() {
 
 
       setExecutionResult({
+
         type: 'run',
+
         status: 'failed',
+
         message:
           error?.message ||
           'Unable to execute the code.',
+
         runtime: '-',
+
         memory: '-',
+
         results: []
+
       })
 
+
       setRunStatus('failed')
+
       setActiveTab('testcases')
+
     }
 
   }
@@ -324,90 +645,173 @@ function Problem() {
     }
 
 
+    if (!user?.uid) {
+
+      setExecutionResult({
+
+        type: 'submit',
+
+        status: 'failed',
+
+        message:
+          'Please make sure you are logged in before submitting.',
+
+        runtime: '-',
+
+        memory: '-',
+
+        results: []
+
+      })
+
+
+      setSubmitStatus('failed')
+
+      setRunStatus('idle')
+
+      setActiveTab('testcases')
+
+      return
+
+    }
+
+
     if (!code.trim()) {
 
       setExecutionResult({
+
         type: 'submit',
+
         status: 'failed',
-        message: 'Your code is empty. Write a solution before submitting it.',
+
+        message:
+          'Your code is empty. Write a solution before submitting it.',
+
         runtime: '-',
+
         memory: '-'
+
       })
 
+
       setSubmitStatus('failed')
+
       setRunStatus('idle')
+
       setActiveTab('output')
 
       return
+
     }
 
 
     if (!problem?.testCases?.length) {
 
       setExecutionResult({
+
         type: 'submit',
+
         status: 'failed',
-        message: 'No test cases are available for this problem.',
+
+        message:
+          'No test cases are available for this problem.',
+
         runtime: '-',
+
         memory: '-'
+
       })
 
+
       setSubmitStatus('failed')
+
       setRunStatus('idle')
+
       setActiveTab('output')
 
       return
+
     }
 
 
     setSubmitStatus('submitting')
+
     setRunStatus('idle')
+
     setActiveTab('output')
 
 
     setExecutionResult({
+
       type: 'submit',
+
       status: 'running',
+
       message: 'Submitting solution...',
+
       runtime: '-',
+
       memory: '-'
+
     })
 
 
     try {
 
-      const result = await runCode({
-        problemId: String(problem.id),
-        language,
-        code,
-        testCases: problem.testCases
-      })
+      const result =
+        await runCode({
+
+          problemId:
+            String(problem.id),
+
+          language,
+
+          code,
+
+          testCases:
+            problem.testCases,
+
+          action: 'submit',
+
+          userId:
+            user?.uid || null
+
+        })
 
 
       setExecutionResult({
+
         type: 'submit',
+
         status:
           result.status === 'passed'
             ? 'passed'
             : 'failed',
 
         message:
-          result.message || 'Submission completed.',
+          result.message ||
+          'Submission completed.',
 
         runtime: '-',
+
         memory: '-',
 
-        results: result.results || []
+        results:
+          result.results || []
+
       })
 
 
       setSubmitStatus(
+
         result.status === 'passed'
           ? 'passed'
           : 'failed'
+
       )
 
-    setActiveTab('testcases') 
+
+      setActiveTab('testcases')
 
     } catch (error) {
 
@@ -418,18 +822,28 @@ function Problem() {
 
 
       setExecutionResult({
+
         type: 'submit',
+
         status: 'failed',
+
         message:
           error?.message ||
           'Unable to submit the code.',
+
         runtime: '-',
+
         memory: '-',
+
         results: []
+
       })
 
+
       setSubmitStatus('failed')
+
       setActiveTab('testcases')
+
     }
 
   }
@@ -442,26 +856,33 @@ function Problem() {
   const handleReset = () => {
 
     const starterCode =
-      languageTemplates[language] || ''
+      languageTemplates[language] ||
+      ''
 
 
-    setCode(starterCode)
+    setCode(
+      starterCode
+    )
 
 
     setCodeByLanguage((prev) => ({
+
       ...prev,
-      [language]: starterCode
+
+      [language]:
+        starterCode
+
     }))
 
 
     clearExecutionState()
-
 
     setActiveTab('testcases')
 
     setShowHint(false)
 
     setHintIndex(0)
+
   }
 
 
@@ -469,22 +890,30 @@ function Problem() {
   // Change language
   // --------------------------------------------------
 
-  const handleLanguageChange = (newLanguage) => {
+  const handleLanguageChange = (
+    newLanguage
+  ) => {
 
-    setLanguage(newLanguage)
+    setLanguage(
+      newLanguage
+    )
 
 
     setCode(
+
       codeByLanguage[newLanguage] ||
+
       languageTemplates[newLanguage] ||
+
       ''
+
     )
 
 
     clearExecutionState()
 
-
     setActiveTab('testcases')
+
   }
 
 
@@ -492,9 +921,15 @@ function Problem() {
   // Monaco before mount
   // --------------------------------------------------
 
-  const handleEditorWillMount = (monaco) => {
-    // Monaco is available here before the editor mounts.
-    // We intentionally don't modify Monaco internals.
+  const handleEditorWillMount = (
+    monaco
+  ) => {
+
+    // Monaco is available here before
+    // the editor mounts.
+    // We intentionally don't modify
+    // Monaco internals.
+
   }
 
 
@@ -502,8 +937,12 @@ function Problem() {
   // Monaco mounted
   // --------------------------------------------------
 
-  const handleEditorMount = (editor) => {
+  const handleEditorMount = (
+    editor
+  ) => {
+
     editor.focus()
+
   }
 
 
@@ -511,8 +950,15 @@ function Problem() {
   // Monaco error
   // --------------------------------------------------
 
-  const handleEditorError = (error) => {
-    console.error('Monaco Editor Error:', error)
+  const handleEditorError = (
+    error
+  ) => {
+
+    console.error(
+      'Monaco Editor Error:',
+      error
+    )
+
   }
 
 
@@ -521,28 +967,37 @@ function Problem() {
   // --------------------------------------------------
 
   if (!problem) {
+
     return (
+
       <div className="flex min-h-[60vh] items-center justify-center">
 
         <div className="text-center">
 
           <h1 className="text-xl font-semibold text-slate-900">
+
             Problem not found
+
           </h1>
+
 
           <Link
             to="/practice"
             className="inline-flex items-center gap-2 mt-4 text-sm text-blue-600 hover:text-blue-700"
           >
+
             <ArrowLeft size={16} />
 
             Back to Practice
+
           </Link>
 
         </div>
 
       </div>
+
     )
+
   }
 
 
@@ -553,11 +1008,14 @@ function Problem() {
   const isRunning =
     runStatus === 'running'
 
+
   const isSubmitting =
     submitStatus === 'submitting'
 
+
   const isExecuting =
-    isRunning || isSubmitting
+    isRunning ||
+    isSubmitting
 
 
   const resultStatus =
@@ -565,6 +1023,7 @@ function Problem() {
 
 
   return (
+
     <div className="max-w-[1500px] mx-auto pb-8">
 
 
@@ -576,9 +1035,11 @@ function Problem() {
         to="/practice"
         className="inline-flex items-center gap-2 mb-4 text-xs font-medium text-slate-500 hover:text-slate-900 transition"
       >
+
         <ArrowLeft size={14} />
 
         Back to Practice
+
       </Link>
 
 
@@ -590,16 +1051,22 @@ function Problem() {
 
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
 
+
           <div>
 
             <div className="flex flex-wrap items-center gap-3">
 
               <h1 className="text-xl font-bold tracking-tight text-slate-900">
+
                 {problem.title}
+
               </h1>
 
+
               <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
+
                 {problem.difficulty}
+
               </span>
 
             </div>
@@ -608,15 +1075,23 @@ function Problem() {
             <div className="flex items-center gap-2 mt-1.5 text-xs text-slate-500">
 
               <span>
+
                 {problem.topic}
+
               </span>
+
 
               <span className="text-slate-300">
+
                 •
+
               </span>
 
+
               <span>
+
                 {problem.pattern}
+
               </span>
 
             </div>
@@ -626,36 +1101,103 @@ function Problem() {
 
           <div className="flex items-center gap-2">
 
+
+            {/* =================================================
+                BOOKMARK
+            ================================================== */}
+
             <button
               type="button"
-              onClick={() => {
-                setShowHint((prev) => !prev)
-                setHintIndex(0)
-              }}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:border-slate-300 transition"
+              onClick={handleBookmarkToggle}
+              disabled={!user?.uid}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border text-xs font-semibold transition ${
+                isBookmarked
+                  ? 'border-blue-200 bg-blue-50 text-blue-600'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:border-slate-300'
+              } ${
+                !user?.uid
+                  ? 'opacity-50 cursor-not-allowed'
+                  : ''
+              }`}
+              title={
+                !user?.uid
+                  ? 'Log in to bookmark this problem'
+                  : isBookmarked
+                    ? 'Remove bookmark'
+                    : 'Bookmark this problem'
+              }
             >
-              <Lightbulb size={15} />
 
-              {showHint ? 'Hide Hint' : 'Hint'}
+              <BookmarkIcon
+                size={15}
+                className={
+                  isBookmarked
+                    ? 'fill-current'
+                    : ''
+                }
+              />
+
+              {isBookmarked
+                ? 'Bookmarked'
+                : 'Bookmark'}
+
             </button>
 
 
+            {/* =================================================
+                NORMAL HINT
+            ================================================== */}
+
             <button
               type="button"
               onClick={() => {
-                navigate('/ai-coach', {
-                  state: {
-                    problem,
-                    code,
-                    language
+
+                setShowHint(
+                  (prev) => !prev
+                )
+
+                setHintIndex(0)
+
+              }}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:border-slate-300 transition"
+            >
+
+              <Lightbulb size={15} />
+
+              {showHint
+                ? 'Hide Hint'
+                : 'Hint'}
+
+            </button>
+
+
+            {/* =================================================
+                AI COACH
+            ================================================== */}
+
+            <button
+              type="button"
+              onClick={() => {
+
+                navigate(
+                  '/ai-coach',
+                  {
+                    state: {
+                      problem,
+                      code,
+                      language
+                    }
                   }
-                })
+                )
+
               }}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition shadow-sm"
             >
+
               <Sparkles size={15} />
 
               AI Coach
+
             </button>
 
           </div>
@@ -678,6 +1220,7 @@ function Problem() {
 
         <section className="h-[700px] bg-white border border-slate-200 rounded-2xl shadow-sm flex flex-col overflow-hidden">
 
+
           <div className="px-6 pt-5">
 
             <div className="flex items-center gap-2">
@@ -685,13 +1228,18 @@ function Problem() {
               <div className="w-7 h-7 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center">
 
                 <span className="text-xs font-bold">
+
                   ?
+
                 </span>
 
               </div>
 
+
               <h2 className="text-sm font-semibold text-slate-900">
+
                 Problem
+
               </h2>
 
             </div>
@@ -701,8 +1249,11 @@ function Problem() {
 
           <div className="flex-1 overflow-y-auto px-6 pt-4 pb-5">
 
+
             <p className="text-sm leading-6 text-slate-600">
+
               {problem.description}
+
             </p>
 
 
@@ -713,45 +1264,59 @@ function Problem() {
             <div className="mt-6">
 
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+
                 Example
+
               </h3>
 
 
-              {problem.examples?.map((example, index) => (
+              {problem.examples?.map(
+                (example, index) => (
 
-                <div
-                  key={index}
-                  className="mt-3 rounded-xl bg-slate-950 border border-slate-800 p-4 font-mono text-xs leading-6 shadow-sm"
-                >
+                  <div
+                    key={index}
+                    className="mt-3 rounded-xl bg-slate-950 border border-slate-800 p-4 font-mono text-xs leading-6 shadow-sm"
+                  >
 
-                  <div>
+                    <div>
 
-                    <span className="text-slate-500">
-                      Input
-                    </span>
+                      <span className="text-slate-500">
 
-                    <p className="mt-1 text-slate-300 break-words">
-                      {example.input}
-                    </p>
+                        Input
+
+                      </span>
+
+
+                      <p className="mt-1 text-slate-300 break-words">
+
+                        {example.input}
+
+                      </p>
+
+                    </div>
+
+
+                    <div className="mt-4">
+
+                      <span className="text-slate-500">
+
+                        Output
+
+                      </span>
+
+
+                      <p className="mt-1 text-slate-300 break-words">
+
+                        {example.output}
+
+                      </p>
+
+                    </div>
 
                   </div>
 
-
-                  <div className="mt-4">
-
-                    <span className="text-slate-500">
-                      Output
-                    </span>
-
-                    <p className="mt-1 text-slate-300 break-words">
-                      {example.output}
-                    </p>
-
-                  </div>
-
-                </div>
-
-              ))}
+                )
+              )}
 
             </div>
 
@@ -763,28 +1328,35 @@ function Problem() {
             <div className="mt-6">
 
               <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+
                 Constraints
+
               </h3>
 
 
               <ul className="mt-3 space-y-2">
 
-                {problem.constraints?.map((constraint, index) => (
+                {problem.constraints?.map(
+                  (constraint, index) => (
 
-                  <li
-                    key={index}
-                    className="flex items-start gap-2 text-xs leading-5 text-slate-600"
-                  >
+                    <li
+                      key={index}
+                      className="flex items-start gap-2 text-xs leading-5 text-slate-600"
+                    >
 
-                    <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-slate-300 shrink-0" />
+                      <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-slate-300 shrink-0" />
 
-                    <span>
-                      {constraint}
-                    </span>
 
-                  </li>
+                      <span>
 
-                ))}
+                        {constraint}
+
+                      </span>
+
+                    </li>
+
+                  )
+                )}
 
               </ul>
 
@@ -811,27 +1383,37 @@ function Problem() {
                   <div className="min-w-0">
 
                     <p className="text-xs font-semibold text-amber-900">
+
                       Hint {hintIndex + 1}
+
                     </p>
 
 
                     <p className="mt-1 text-xs leading-5 text-amber-800">
+
                       {problem.hints?.[hintIndex] ||
                         'No hint available.'}
+
                     </p>
 
 
                     {problem.hints &&
-                      hintIndex < problem.hints.length - 1 && (
+                      hintIndex <
+                        problem.hints.length - 1 && (
 
                         <button
                           type="button"
                           onClick={() =>
-                            setHintIndex((prev) => prev + 1)
+                            setHintIndex(
+                              (prev) =>
+                                prev + 1
+                            )
                           }
                           className="mt-3 text-xs font-semibold text-amber-700 hover:text-amber-900"
                         >
+
                           Show next hint →
+
                         </button>
 
                       )}
@@ -865,11 +1447,16 @@ function Problem() {
               <div>
 
                 <p className="text-xs font-semibold text-slate-900">
+
                   Need help?
+
                 </p>
 
+
                 <p className="mt-0.5 text-[11px] leading-4 text-slate-500">
+
                   Get guidance without immediately revealing the solution.
+
                 </p>
 
               </div>
@@ -879,60 +1466,83 @@ function Problem() {
 
             <div className="flex flex-wrap gap-2 mt-3">
 
-              {/* HINT */}
+
+              {/* =================================================
+                  HINT — STAYS ON SAME PAGE
+              ================================================== */}
+
               <button
                 type="button"
                 onClick={() => {
-                  navigate('/ai-coach', {
-                    state: {
-                      problem,
-                      code,
-                      language,
-                      mode: 'hint'
-                    }
-                  })
+
+                  setShowHint(true)
+
+                  setHintIndex(0)
+
                 }}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-blue-200 hover:text-blue-600 transition"
               >
+
                 Give me a hint
+
               </button>
 
 
-              {/* EXPLAIN */}
+              {/* =================================================
+                  EXPLAIN — AI COACH
+              ================================================== */}
+
               <button
                 type="button"
                 onClick={() => {
-                  navigate('/ai-coach', {
-                    state: {
-                      problem,
-                      code,
-                      language,
-                      mode: 'explain'
+
+                  navigate(
+                    '/ai-coach',
+                    {
+                      state: {
+                        problem,
+                        code,
+                        language,
+                        mode: 'explain'
+                      }
                     }
-                  })
+                  )
+
                 }}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-blue-200 hover:text-blue-600 transition"
               >
+
                 Explain approach
+
               </button>
 
 
-              {/* ANALYZE */}
+              {/* =================================================
+                  ANALYZE — AI COACH
+              ================================================== */}
+
               <button
                 type="button"
                 onClick={() => {
-                  navigate('/ai-coach', {
-                    state: {
-                      problem,
-                      code,
-                      language,
-                      mode: 'analyze'
+
+                  navigate(
+                    '/ai-coach',
+                    {
+                      state: {
+                        problem,
+                        code,
+                        language,
+                        mode: 'analyze'
+                      }
                     }
-                  })
+                  )
+
                 }}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-blue-200 hover:text-blue-600 transition"
               >
+
                 Analyze mistake
+
               </button>
 
             </div>
@@ -957,6 +1567,7 @@ function Problem() {
 
             <div className="flex items-center gap-3">
 
+
               {/* Execution indicator */}
 
               <div
@@ -977,22 +1588,32 @@ function Problem() {
               <select
                 value={language}
                 onChange={(e) =>
-                  handleLanguageChange(e.target.value)
+                  handleLanguageChange(
+                    e.target.value
+                  )
                 }
                 disabled={isExecuting}
                 className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-300 outline-none cursor-pointer focus:border-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
               >
 
                 <option value="java">
+
                   Java
+
                 </option>
+
 
                 <option value="python">
+
                   Python
+
                 </option>
 
+
                 <option value="javascript">
+
                   JavaScript
+
                 </option>
 
               </select>
@@ -1001,29 +1622,48 @@ function Problem() {
               {/* Status label */}
 
               {isRunning && (
+
                 <span className="text-[10px] font-medium text-blue-400">
+
                   Running
+
                 </span>
+
               )}
 
+
               {isSubmitting && (
+
                 <span className="text-[10px] font-medium text-blue-400">
+
                   Submitting
+
                 </span>
+
               )}
+
 
               {!isExecuting &&
                 resultStatus === 'passed' && (
+
                   <span className="text-[10px] font-medium text-emerald-400">
+
                     Passed
+
                   </span>
+
                 )}
+
 
               {!isExecuting &&
                 resultStatus === 'failed' && (
+
                   <span className="text-[10px] font-medium text-red-400">
+
                     Failed
+
                   </span>
+
                 )}
 
             </div>
@@ -1038,7 +1678,9 @@ function Problem() {
               className="p-1.5 rounded-md text-slate-500 hover:text-slate-200 hover:bg-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition"
               title="Reset code"
             >
+
               <RotateCcw size={15} />
+
             </button>
 
           </div>
@@ -1058,27 +1700,38 @@ function Problem() {
 
               onChange={(value) => {
 
-                const newCode = value || ''
-
-                setCode(newCode)
-
-                setCodeByLanguage((prev) => ({
-                  ...prev,
-                  [language]: newCode
-                }))
+                const newCode =
+                  value || ''
 
 
-                /*
-                  If the user edits the code after a result,
-                  return the execution UI to idle.
-                */
+                setCode(
+                  newCode
+                )
+
+
+                setCodeByLanguage(
+                  (prev) => ({
+                    ...prev,
+                    [language]:
+                      newCode
+                  })
+                )
+
 
                 if (!isExecuting) {
-                  setExecutionResult(null)
 
-                  setRunStatus('idle')
+                  setExecutionResult(
+                    null
+                  )
 
-                  setSubmitStatus('idle')
+                  setRunStatus(
+                    'idle'
+                  )
+
+                  setSubmitStatus(
+                    'idle'
+                  )
+
                 }
 
               }}
@@ -1089,7 +1742,9 @@ function Problem() {
                 },
 
                 automaticLayout: true
+
               }}
+
             />
 
           </div>
@@ -1108,18 +1763,22 @@ function Problem() {
               type="button"
               onClick={handleRun}
               disabled={isExecuting}
-
               className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:bg-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition"
             >
 
               {isRunning ? (
+
                 <Loader2
                   size={14}
                   className="animate-spin"
                 />
+
               ) : (
+
                 <Play size={14} />
+
               )}
+
 
               {isRunning
                 ? 'Running...'
@@ -1134,18 +1793,22 @@ function Problem() {
               type="button"
               onClick={handleSubmit}
               disabled={isExecuting}
-
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition shadow-sm"
             >
 
               {isSubmitting ? (
+
                 <Loader2
                   size={14}
                   className="animate-spin"
                 />
+
               ) : (
+
                 <Send size={14} />
+
               )}
+
 
               {isSubmitting
                 ? 'Submitting...'
@@ -1172,43 +1835,55 @@ function Problem() {
               <button
                 type="button"
                 onClick={() =>
-                  setActiveTab('testcases')
+                  setActiveTab(
+                    'testcases'
+                  )
                 }
-
                 className={`h-full text-[11px] font-semibold border-b-2 transition ${
-                  activeTab === 'testcases'
+                  activeTab ===
+                  'testcases'
                     ? 'text-white border-blue-500'
                     : 'text-slate-500 border-transparent hover:text-slate-300'
                 }`}
               >
+
                 Test Cases
+
               </button>
 
 
               <button
                 type="button"
                 onClick={() =>
-                  setActiveTab('output')
+                  setActiveTab(
+                    'output'
+                  )
                 }
-
                 className={`h-full text-[11px] font-semibold border-b-2 transition ${
-                  activeTab === 'output'
+                  activeTab ===
+                  'output'
                     ? 'text-white border-blue-500'
                     : 'text-slate-500 border-transparent hover:text-slate-300'
                 }`}
               >
+
                 Output
 
+
                 {executionResult && (
+
                   <span
                     className={`ml-2 inline-block w-1.5 h-1.5 rounded-full ${
-                      executionResult.status === 'running'
+                      executionResult.status ===
+                      'running'
                         ? 'bg-blue-400 animate-pulse'
-                        : executionResult.status === 'passed'
+                        : executionResult.status ===
+                          'passed'
                           ? 'bg-emerald-400'
                           : 'bg-red-400'
                     }`}
                   />
+
                 )}
 
               </button>
@@ -1220,119 +1895,147 @@ function Problem() {
                 Test Cases
             ------------------------------------------------- */}
 
-            {activeTab === 'testcases' && (
+            {activeTab ===
+              'testcases' && (
 
               <div className="h-[145px] overflow-y-auto p-4 space-y-2">
 
                 {problem.testCases?.length > 0 ? (
 
-                  problem.testCases.map((testCase, index) => {
+                  problem.testCases.map(
+                    (testCase, index) => {
 
-                    const result =
-                      executionResult?.results?.[index]
-
-                    const hasResult =
-                      Boolean(result)
-
-                    return (
-
-                      <div
-                        key={index}
-                        className="rounded-lg border border-slate-800 bg-slate-900/70 p-3"
-                      >
-
-                        <div className="flex items-center justify-between">
-
-                          <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-                            Test Case {index + 1}
-                          </span>
+                      const result =
+                        executionResult
+                          ?.results?.[index]
 
 
-                          {hasResult && result.passed && (
-
-                            <CheckCircle2
-                              size={13}
-                              className="text-emerald-400"
-                            />
-
-                          )}
+                      const hasResult =
+                        Boolean(result)
 
 
-                          {hasResult && !result.passed && (
+                      return (
 
-                            <XCircle
-                              size={13}
-                              className="text-red-400"
-                            />
+                        <div
+                          key={index}
+                          className="rounded-lg border border-slate-800 bg-slate-900/70 p-3"
+                        >
 
-                          )}
+                          <div className="flex items-center justify-between">
 
-                        </div>
+                            <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
 
+                              Test Case {index + 1}
 
-                        <p className="mt-2 text-xs font-mono text-slate-300 break-words">
-                          {testCase.input}
-                        </p>
-
-
-                        <div className="mt-2 flex flex-col gap-1">
-
-                          <div className="flex items-center gap-2">
-
-                            <span className="text-[10px] text-slate-500">
-                              Expected:
                             </span>
 
-                            <span className="text-xs font-mono text-slate-300">
-                              {testCase.expected}
-                            </span>
+
+                            {hasResult &&
+                              result.passed && (
+
+                                <CheckCircle2
+                                  size={13}
+                                  className="text-emerald-400"
+                                />
+
+                              )}
+
+
+                            {hasResult &&
+                              !result.passed && (
+
+                                <XCircle
+                                  size={13}
+                                  className="text-red-400"
+                                />
+
+                              )}
 
                           </div>
 
 
-                          {hasResult && (
+                          <p className="mt-2 text-xs font-mono text-slate-300 break-words">
+
+                            {testCase.input}
+
+                          </p>
+
+
+                          <div className="mt-2 flex flex-col gap-1">
 
                             <div className="flex items-center gap-2">
 
                               <span className="text-[10px] text-slate-500">
-                                Actual:
+
+                                Expected:
+
                               </span>
 
-                              <span
-                                className={`text-xs font-mono ${
-                                  result.passed
-                                    ? 'text-emerald-400'
-                                    : 'text-red-400'
-                                }`}
-                              >
-                                {result.actual ?? '-'}
+
+                              <span className="text-xs font-mono text-slate-300">
+
+                                {testCase.expected}
+
                               </span>
 
                             </div>
 
-                          )}
+
+                            {hasResult && (
+
+                              <div className="flex items-center gap-2">
+
+                                <span className="text-[10px] text-slate-500">
+
+                                  Actual:
+
+                                </span>
 
 
-                          {hasResult && result.error && (
+                                <span
+                                  className={`text-xs font-mono ${
+                                    result.passed
+                                      ? 'text-emerald-400'
+                                      : 'text-red-400'
+                                  }`}
+                                >
 
-                            <p className="mt-1 text-[10px] text-red-400 leading-4">
-                              {result.error}
-                            </p>
+                                  {result.actual ??
+                                    '-'}
 
-                          )}
+                                </span>
+
+                              </div>
+
+                            )}
+
+
+                            {hasResult &&
+                              result.error && (
+
+                                <p className="mt-1 text-[10px] text-red-400 leading-4">
+
+                                  {result.error}
+
+                                </p>
+
+                              )}
+
+                          </div>
 
                         </div>
 
-                      </div>
+                      )
 
-                    )
-
-                  })
+                    }
+                  )
 
                 ) : (
 
                   <div className="h-full flex items-center justify-center text-xs text-slate-600">
+
                     No test cases available.
+
                   </div>
 
                 )}
@@ -1346,7 +2049,8 @@ function Problem() {
                 Output
             ------------------------------------------------- */}
 
-            {activeTab === 'output' && (
+            {activeTab ===
+              'output' && (
 
               <div className="h-[145px] overflow-y-auto p-4">
 
@@ -1363,8 +2067,11 @@ function Problem() {
 
                     </div>
 
+
                     <p className="text-xs text-slate-600">
+
                       Run your code to see the output.
+
                     </p>
 
                   </div>
@@ -1373,13 +2080,16 @@ function Problem() {
 
                   <div
                     className={`rounded-xl border p-3 transition ${
-                      executionResult.status === 'running'
+                      executionResult.status ===
+                      'running'
                         ? 'border-blue-900/40 bg-blue-950/20'
-                        : executionResult.status === 'passed'
+                        : executionResult.status ===
+                          'passed'
                           ? 'border-emerald-900/40 bg-emerald-950/20'
                           : 'border-red-900/40 bg-red-950/20'
                     }`}
                   >
+
 
                     {/* Result header */}
 
@@ -1387,7 +2097,8 @@ function Problem() {
 
                       <div className="flex items-center gap-2">
 
-                        {executionResult.status === 'running' && (
+                        {executionResult.status ===
+                          'running' && (
 
                           <Loader2
                             size={14}
@@ -1397,7 +2108,8 @@ function Problem() {
                         )}
 
 
-                        {executionResult.status === 'passed' && (
+                        {executionResult.status ===
+                          'passed' && (
 
                           <CheckCircle2
                             size={14}
@@ -1407,7 +2119,8 @@ function Problem() {
                         )}
 
 
-                        {executionResult.status === 'failed' && (
+                        {executionResult.status ===
+                          'failed' && (
 
                           <XCircle
                             size={14}
@@ -1419,22 +2132,32 @@ function Problem() {
 
                         <span
                           className={`text-xs font-semibold ${
-                            executionResult.status === 'running'
+                            executionResult.status ===
+                            'running'
                               ? 'text-blue-300'
-                              : executionResult.status === 'passed'
+                              : executionResult.status ===
+                                'passed'
                                 ? 'text-emerald-300'
                                 : 'text-red-300'
                           }`}
                         >
 
-                          {executionResult.status === 'running'
-                            ? executionResult.type === 'run'
+                          {executionResult.status ===
+                            'running'
+
+                            ? executionResult.type ===
+                              'run'
                               ? 'Running'
                               : 'Submitting'
-                            : executionResult.status === 'passed'
-                              ? executionResult.type === 'run'
+
+                            : executionResult.status ===
+                              'passed'
+
+                              ? executionResult.type ===
+                                'run'
                                 ? 'Execution Passed'
                                 : 'Submission Accepted'
+
                               : 'Execution Failed'}
 
                         </span>
@@ -1456,24 +2179,32 @@ function Problem() {
                     {/* Result message */}
 
                     <p className="mt-3 text-xs leading-5 text-slate-300">
+
                       {executionResult.message}
+
                     </p>
 
 
                     {/* Runtime information */}
 
-                    {executionResult.status === 'passed' && (
+                    {executionResult.status ===
+                      'passed' && (
 
                       <div className="mt-3 flex items-center gap-4">
 
                         <div>
 
                           <p className="text-[9px] uppercase tracking-wider text-slate-600">
+
                             Runtime
+
                           </p>
 
+
                           <p className="mt-0.5 text-[11px] font-mono text-slate-400">
+
                             {executionResult.runtime}
+
                           </p>
 
                         </div>
@@ -1482,11 +2213,16 @@ function Problem() {
                         <div>
 
                           <p className="text-[9px] uppercase tracking-wider text-slate-600">
+
                             Memory
+
                           </p>
 
+
                           <p className="mt-0.5 text-[11px] font-mono text-slate-400">
+
                             {executionResult.memory}
+
                           </p>
 
                         </div>
@@ -1510,7 +2246,9 @@ function Problem() {
       </div>
 
     </div>
+
   )
+
 }
 
 
